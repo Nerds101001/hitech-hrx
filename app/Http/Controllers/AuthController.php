@@ -473,7 +473,7 @@ class AuthController extends Controller
           }
 
           $user = Auth::user();
-          $isAdminOrHR = $user->hasRole(['admin', 'hr', 'manager']);
+          $isAdminOrHR = $user->hasRole(['admin', 'hr']);
 
           // Secure ownership check: look up the file path in the database.
           // This prevents guessing attacks based on predictable employee IDs in the path.
@@ -489,7 +489,25 @@ class AuthController extends Controller
                   ->exists();
           }
 
-          if (!$isOwner && !$isAdminOrHR) {
+          // SECURITY (2026-11-10 audit fix): 'manager' used to sit in
+          // $isAdminOrHR above, bypassing ownership for EVERY document in
+          // the system -- any manager, anywhere in the company, could view
+          // any other employee's document by path, not just their own
+          // reports'. A manager may now only view a document belonging to
+          // someone whose manager identity they actually hold (see
+          // User::managerIdentityIds()), the same rule used elsewhere in
+          // the app for manager-scoped access.
+          $isManagerOfOwner = false;
+          if (!$isOwner && !$isAdminOrHR && $user->hasRole('manager')) {
+              $ownerId = \App\Models\DocumentRequest::where('generated_file', $path)->value('user_id')
+                  ?? \App\Models\ProfileUpdateApproval::where('requested_data', 'like', '%' . $path . '%')->value('user_id');
+              if ($ownerId) {
+                  $owner = \App\Models\User::find($ownerId);
+                  $isManagerOfOwner = $owner && in_array($owner->reporting_to_id, $user->managerIdentityIds(), true);
+              }
+          }
+
+          if (!$isOwner && !$isAdminOrHR && !$isManagerOfOwner) {
               Log::warning('Secure Document: Access Denied for user ' . $user->id . ' to path: ' . $path);
               abort(403, 'You do not have permission to view this document.');
           }
