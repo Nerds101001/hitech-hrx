@@ -514,6 +514,15 @@ class EmployeeController extends Controller
       'biometric_id' => 'nullable|string|max:255',
     ]);
 
+    // SECURITY (2026-11-10 audit fix): 'role' was only checked against
+    // `exists:roles,name`, which admits 'admin'/'super_admin' — this let
+    // an `accounts` user (or anyone with employee.edit) grant themselves
+    // or anyone else admin. Only an actor who already holds an admin-tier
+    // role may assign one.
+    if (!\App\Support\RoleAssignment::assignable($validated['role'], auth()->user())) {
+      abort(403, 'You are not authorized to assign that role.');
+    }
+
     $user = User::findOrFail($validated['id']);
 
     // Map fields explicitly to ensure persistence
@@ -1821,6 +1830,12 @@ class EmployeeController extends Controller
       'work_type' => 'nullable|string|max:50',
     ]);
 
+    // SECURITY (2026-11-10 audit fix): see updateWorkInformation() above —
+    // same gap, same fix.
+    if (!\App\Support\RoleAssignment::assignable($request->input('role'), auth()->user())) {
+      abort(403, 'You are not authorized to assign that role.');
+    }
+
     try {
       $user = new User();
       $user->first_name = $request->input('firstName');
@@ -2464,6 +2479,14 @@ class EmployeeController extends Controller
         ->with('error', 'Validation failed: ' . $validator->errors()->first());
     }
 
+    // SECURITY (2026-11-10 audit fix): 'role' only had to exist in the
+    // roles table, which admits 'admin'/'super_admin'; initiateOnboarding
+    // then applied it with roles()->sync() and no further check — this
+    // let a non-admin mint a brand-new admin account.
+    if (!\App\Support\RoleAssignment::assignable($request->role, auth()->user())) {
+      return response()->json(['status' => 'error', 'message' => 'You are not authorized to assign that role.'], 403);
+    }
+
     DB::beginTransaction();
     try {
       $authenticatedUser = Auth::user();
@@ -2816,6 +2839,13 @@ class EmployeeController extends Controller
         $roleToAssign = $item['role'] ?? 'employee';
         if (!\Spatie\Permission\Models\Role::where('name', $roleToAssign)->exists()) {
           $roleToAssign = 'employee'; // Final fallback
+        }
+        // SECURITY (2026-11-10 audit fix): a spreadsheet row could name
+        // 'admin'/'super_admin' here with no check at all. Same fallback
+        // behaviour as an unknown role name: fall back to 'employee'
+        // rather than silently minting an admin from a bulk import.
+        if (!\App\Support\RoleAssignment::assignable($roleToAssign, auth()->user())) {
+          $roleToAssign = 'employee';
         }
         $user->assignRole(\App\Support\RoleAssignment::rolesFor($roleToAssign));
         $user->notify(new OnboardingInvite($user, $plainPassword));
