@@ -32,6 +32,15 @@ class VisitController extends Controller
       return Error::response('File is required');
     }
 
+    // SECURITY (2026-11-10 audit fix): previously any file type was
+    // accepted here with no size limit.
+    $validator = \Illuminate\Support\Facades\Validator::make(['file' => $file], [
+      'file' => 'file|mimes:jpg,jpeg,png|max:5120',
+    ]);
+    if ($validator->fails()) {
+      return Error::response($validator->errors()->first());
+    }
+
     if ($clientId == null) {
       return Error::response('Client Id is required');
     }
@@ -62,7 +71,7 @@ class VisitController extends Controller
       return Error::response('Attendance not found');
     }
 
-    $fileName = time() . '_' . $file->getClientOriginalName();
+    $fileName = \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
 
     Storage::disk('public')->putFileAs(Constants::BaseFolderVisitImages, $file, $fileName);
 

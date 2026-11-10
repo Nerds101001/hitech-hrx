@@ -100,20 +100,26 @@ class ExpenseController extends Controller
 
   public function uploadExpenseDocument(Request $request)
   {
+    // SECURITY (2026-11-10 audit fix): previously accepted ANY file type
+    // under the client's original filename on the public disk, and the
+    // two guard clauses below were missing `return`, so execution fell
+    // through to a null-pointer crash instead of actually stopping.
+    $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+      'file' => 'required|file|mimes:jpg,jpeg,png,pdf|max:5120',
+    ]);
+    if ($validator->fails()) {
+      return Error::response($validator->errors()->first());
+    }
 
     $file = $request->file('file');
-
-    if ($file == null) {
-      Error::response('File is required');
-    }
 
     $lastExpenseRequest = ExpenseRequest::where('user_id', auth()->user()->id)->orderBy('id', 'desc')->first();
 
     if ($lastExpenseRequest == null) {
-      Error::response('No expense request found');
+      return Error::response('No expense request found');
     }
 
-    $fileName = time() . '_' . $file->getClientOriginalName();
+    $fileName = \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
     Storage::disk('public')->putFileAs(Constants::BaseFolderExpenseProofs, $file, $fileName);
 
     $lastExpenseRequest->document_url = $fileName;

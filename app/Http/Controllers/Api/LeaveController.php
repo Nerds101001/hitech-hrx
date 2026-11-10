@@ -82,11 +82,18 @@ class LeaveController extends Controller
 
   public function uploadLeaveDocument(Request $request)
   {
-    $file = $request->file('file');
-
-    if ($file == null) {
-      return Error::response('File is required');
+    // SECURITY (2026-11-10 audit fix): this previously accepted ANY file
+    // type under the client's original filename on the public disk — a
+    // stored-XSS / possible-RCE path. Validate type+size and never trust
+    // the client's filename.
+    $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+      'file' => 'required|file|mimes:jpg,jpeg,png,pdf|max:5120',
+    ]);
+    if ($validator->fails()) {
+      return Error::response($validator->errors()->first());
     }
+
+    $file = $request->file('file');
 
     $lastLeaveRequest = LeaveRequest::where('user_id', auth()->user()->id)->orderBy('id', 'desc')->first();
 
@@ -94,7 +101,7 @@ class LeaveController extends Controller
       return Error::response('Leave request not found');
     }
 
-    $fileName = time() . '_' . $file->getClientOriginalName();
+    $fileName = \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
     Storage::disk('public')->putFileAs(Constants::BaseFolderLeaveRequestDocument, $file, $fileName);
 
     $lastLeaveRequest->document = $fileName;

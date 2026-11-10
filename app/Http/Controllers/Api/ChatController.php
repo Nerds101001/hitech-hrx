@@ -276,7 +276,10 @@ class ChatController extends Controller
 
     $file = $request->file('file');
 
-    $fileName = time() . '_' . $file->getClientOriginalName();
+    // SECURITY (2026-11-10 audit fix): store under a random name — the
+    // original filename is still kept as display metadata on ChatFile
+    // below, but it no longer becomes part of the file's web path.
+    $fileName = \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
 
     Storage::disk('public')->putFileAs(Constants::BaseFolderChatFiles, $file, $fileName);
 

@@ -99,6 +99,10 @@ class AssetController extends Controller
                 'model' => 'nullable|string|max:100',
                 'warranty_expiry' => 'nullable|date',
                 'description' => 'nullable|string|max:1000',
+                // SECURITY (2026-11-10 audit fix): this field was accepted
+                // by the controller below with no validation at all — any
+                // file type, any size, client extension preserved.
+                'warranty_bill' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
             ]);
 
             if ($validator->fails()) {
@@ -117,7 +121,7 @@ class AssetController extends Controller
             $warranty_bill = null;
             if ($request->hasFile('warranty_bill')) {
                 $file = $request->file('warranty_bill');
-                $filename = 'bill_' . time() . '.' . $file->getClientOriginalExtension();
+                $filename = 'bill_' . \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
                 $file->storeAs('assets/bills', $filename, 'public');
                 $warranty_bill = 'assets/bills/' . $filename;
             }
@@ -237,6 +241,8 @@ class AssetController extends Controller
                 'model' => 'nullable|string|max:100',
                 'warranty_expiry' => 'nullable|date',
                 'description' => 'nullable|string|max:1000',
+                // SECURITY (2026-11-10 audit fix): see store() above.
+                'warranty_bill' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
             ]);
 
             if ($validator->fails()) {
@@ -254,7 +260,7 @@ class AssetController extends Controller
 
             if ($request->hasFile('warranty_bill')) {
                 $file = $request->file('warranty_bill');
-                $filename = 'bill_' . time() . '.' . $file->getClientOriginalExtension();
+                $filename = 'bill_' . \Illuminate\Support\Str::uuid() . '.' . $file->getClientOriginalExtension();
                 $file->storeAs('assets/bills', $filename, 'public');
                 $asset->warranty_bill = 'assets/bills/' . $filename;
             }
