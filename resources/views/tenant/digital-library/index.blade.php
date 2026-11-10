@@ -391,6 +391,7 @@
                 @if($vaultCanManage ?? (auth()->user()->hasRole(['admin','Admin','hr','HR']) || auth()->user()->can('vault.upload')))
                 <a href="javascript:void(0)" class="nav-link brand-tab-add" onclick="openAddModal('brand')">+ Add Brand</a>
                 @endif
+                @endif
             </div>
         </div>
 
