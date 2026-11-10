@@ -84,18 +84,51 @@ NEW_FILES=(
 )
 
 echo "== 1/3: checking every existing file for prod drift before touching anything =="
+# Comparing raw bytes would always "drift" an obfuscated prod file against a
+# plain-text git baseline, since eval(gzinflate(base64_decode(...))) re-encodes
+# identical source differently depending on compression state -- so decode
+# prod's copy first (obfuscate-one.php --decode is a no-op on plain files) and
+# compare PHP token streams (ignoring whitespace/comments), not raw bytes.
+tokens_match() {
+  "$LOCAL_PHP" -r '
+    function toks($f) {
+      $out = [];
+      foreach (token_get_all(file_get_contents($f)) as $t) {
+        if (is_array($t)) {
+          if ($t[0] === T_WHITESPACE || $t[0] === T_COMMENT || $t[0] === T_DOC_COMMENT) continue;
+          $out[] = trim($t[1]);
+        } else {
+          $out[] = trim($t);
+        }
+      }
+      return $out;
+    }
+    exit(toks($argv[1]) === toks($argv[2]) ? 0 : 1);
+  ' "$1" "$2"
+}
+
 DRIFTED=()
 for f in "${EXISTING_FILES[@]}"; do
-  expected_md5=$(git show "${BASE_COMMIT}:${f}" | md5sum | awk '{print $1}')
-  remote_md5=$(remote "cd $HRX_APP_ROOT && md5sum '$f' 2>/dev/null | awk '{print \$1}'" || echo "MISSING")
-  if [ "$remote_md5" = "MISSING" ] || [ -z "$remote_md5" ]; then
+  baseline_tmp="$(mktemp --suffix=.php)"
+  git show "${BASE_COMMIT}:${f}" > "$baseline_tmp"
+
+  remote_bytes_tmp="$(mktemp --suffix=.php)"
+  if ! remote "cat '$HRX_APP_ROOT/$f' 2>/dev/null" > "$remote_bytes_tmp" || [ ! -s "$remote_bytes_tmp" ]; then
     echo "  MISSING on prod: $f  -- will upload as new"
-  elif [ "$remote_md5" != "$expected_md5" ]; then
+    rm -f "$baseline_tmp" "$remote_bytes_tmp"
+    continue
+  fi
+
+  remote_decoded_tmp="$(mktemp --suffix=.php)"
+  "$LOCAL_PHP" deployment/hostinger/obfuscate-one.php --decode "$remote_bytes_tmp" > "$remote_decoded_tmp"
+
+  if tokens_match "$baseline_tmp" "$remote_decoded_tmp"; then
+    echo "  clean:           $f"
+  else
     echo "  DRIFT DETECTED:  $f  (prod has unreleased changes -- skipping, handle by hand)"
     DRIFTED+=("$f")
-  else
-    echo "  clean:           $f"
   fi
+  rm -f "$baseline_tmp" "$remote_bytes_tmp" "$remote_decoded_tmp"
 done
 
 if [ "${#DRIFTED[@]}" -gt 0 ]; then
