@@ -54,10 +54,20 @@ class OnboardingController extends Controller
     public function store(Request $request)
     {
         $user = Auth::user();
-        
+
         $userStatus = $user->status instanceof \UnitEnum ? $user->status->value : $user->status;
         if ($userStatus === UserAccountStatus::ONBOARDING_SUBMITTED->value) {
             return redirect()->back()->with('error', 'Your application is already under review and cannot be modified.');
+        }
+
+        // SECURITY (2026-11-10 audit fix): previously this only blocked
+        // ONBOARDING_SUBMITTED, so an already-ACTIVE employee could call
+        // this endpoint directly and rewrite their own identity/bank
+        // details, locking their own account back into onboarding. Only
+        // someone actually in the onboarding flow may submit this form.
+        if ($userStatus !== UserAccountStatus::ONBOARDING->value
+            && $userStatus !== UserAccountStatus::ONBOARDING_REQUESTED->value) {
+            return redirect()->route('tenant.dashboard')->with('error', 'Onboarding is not available for your account.');
         }
 
         $isResubmission = !empty($user->onboarding_resubmission_notes);
@@ -227,13 +237,53 @@ class OnboardingController extends Controller
     /**
      * Partial save for onboarding steps.
      */
+    /**
+     * Fields a person may set about themselves while onboarding. Mirrors
+     * store()'s whitelist exactly — never widen this to getFillable(): that
+     * includes status, password, email_verified_at, team_id, department_id,
+     * base_salary and every other column HR/admin assign, which a plain
+     * `auth` user has no business touching from this endpoint.
+     *
+     * SECURITY (2026-11-10 audit fix): autoSave() previously used
+     * $request->only($user->getFillable()), letting any authenticated user
+     * overwrite any of those columns on their own account — including their
+     * own account status and salary — via a background auto-save request.
+     */
+    private const AUTOSAVE_FIELDS = [
+        'first_name', 'last_name', 'dob', 'gender', 'blood_group',
+        'father_name', 'mother_name', 'marital_status', 'spouse_name',
+        'no_of_children', 'citizenship', 'birth_country',
+        'phone', 'alternate_number', 'home_phone', 'personal_email', 'official_phone',
+        'perm_street', 'perm_building', 'perm_zip', 'perm_city', 'perm_state', 'perm_country',
+        'temp_street', 'temp_building', 'temp_zip', 'temp_city', 'temp_state', 'temp_country',
+        'aadhaar_no', 'pan_no', 'passport_no', 'passport_issue_date', 'passport_expiry_date',
+        'visa_type', 'visa_issue_date', 'visa_expiry_date',
+        'frro_registration', 'frro_issue_date', 'frro_expiry_date',
+        'emergency_contact_name', 'emergency_contact_relation', 'emergency_contact_phone',
+        'highest_qualification',
+        'matric_marksheet_no', 'matric_university',
+        'inter_marksheet_no', 'inter_university',
+        'bachelor_marksheet_no', 'bachelor_university',
+        'master_marksheet_no', 'master_university',
+        'experience_certificate_no',
+    ];
+
     public function autoSave(Request $request)
     {
         $user = Auth::user();
-        
+
+        // SECURITY (2026-11-10 audit fix): same reasoning as store() above —
+        // only someone actually in the onboarding flow may use this endpoint.
+        $userStatus = $user->status instanceof \UnitEnum ? $user->status->value : $user->status;
+        if ($userStatus !== UserAccountStatus::ONBOARDING->value
+            && $userStatus !== UserAccountStatus::ONBOARDING_REQUESTED->value) {
+            return response()->json(['success' => false, 'message' => 'Onboarding is not available for your account.'], 403);
+        }
+
         try {
-            // Get only fields that are fillable on the User model
-            $userData = $request->only($user->getFillable());
+            // Only the fields above may be auto-saved — never the model's
+            // full fillable list (see AUTOSAVE_FIELDS doc comment).
+            $userData = $request->only(self::AUTOSAVE_FIELDS);
             
             // Basic normalization
             if (isset($userData['first_name']) && isset($userData['last_name'])) {
