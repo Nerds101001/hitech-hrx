@@ -409,8 +409,18 @@ class AccountController extends Controller
    * and -- when a specific role is being assigned -- are they allowed to
    * assign THAT one? Admins may assign anything; HR may manage accounts but
    * can never grant an admin-tier role, no matter what the request contains.
+   *
+   * SECURITY (2026-11-10 audit fix): this only ever checked the REQUESTED
+   * role, never the role the TARGET account already holds. HR could edit
+   * an existing admin's email/phone (leaving `role` blank or unchanged)
+   * and never trip the admin-tier check above -- then reset that admin's
+   * password via the normal forgot-password flow using the new email,
+   * taking the account over. Pass $targetUserId whenever the action can
+   * affect an existing account: an actor who is not admin-tier may never
+   * touch an account that already holds an admin-tier role, regardless of
+   * what role (if any) the request is trying to set.
    */
-  private static function authorizeUserManagement(?string $requestedRole): ?\Illuminate\Http\JsonResponse
+  private static function authorizeUserManagement(?string $requestedRole, $targetUserId = null): ?\Illuminate\Http\JsonResponse
   {
     $actor = auth()->user();
     $isAdminTier = $actor && $actor->hasAnyRole(self::ADMIN_TIER_ROLES);
@@ -430,12 +440,22 @@ class AccountController extends Controller
       ], 403);
     }
 
+    if (!$isAdminTier && $targetUserId) {
+      $target = User::find($targetUserId);
+      if ($target && $target->hasAnyRole(self::ADMIN_TIER_ROLES)) {
+        return response()->json([
+          'message' => 'HR cannot modify an administrator account.',
+          'code' => 403,
+        ], 403);
+      }
+    }
+
     return null;
   }
 
   public function addOrUpdateUserAjax(Request $request)
   {
-    if ($unauthorized = self::authorizeUserManagement($request->role)) {
+    if ($unauthorized = self::authorizeUserManagement($request->role, $request->userId)) {
       return $unauthorized;
     }
 
@@ -541,22 +561,28 @@ class AccountController extends Controller
       return Error::response('This feature is disabled in the demo.');
     }
 
-    if ($unauthorized = self::authorizeUserManagement($request->role)) {
+    if ($unauthorized = self::authorizeUserManagement($request->role, $id)) {
       return $unauthorized;
     }
 
+    // SECURITY (2026-11-10 audit fix): 'email' had no `unique` rule, so two
+    // accounts could end up sharing an email; 'status' was written straight
+    // from the request with no validation at all.
     $request->validate([
       'first_name' => 'required',
       'last_name' => 'required',
-      'email' => 'required|email',
+      'email' => 'required|email|unique:users,email,' . $id,
       'role' => 'required',
+      'status' => ['nullable', \Illuminate\Validation\Rule::enum(\App\Enums\UserAccountStatus::class)],
     ]);
 
     $user = User::find($id);
     $user->first_name = $request->first_name;
     $user->last_name = $request->last_name;
     $user->email = $request->email;
-    $user->status = $request->status;
+    if ($request->filled('status')) {
+      $user->status = $request->status;
+    }
     $user->save();
 
     $user->syncRoles([$request->role]);
@@ -570,7 +596,7 @@ class AccountController extends Controller
   public function changeUserStatusAjax($id)
   {
     // SECURITY (C-3): defense in depth on top of the role:admin|hr route gate.
-    if ($unauthorized = self::authorizeUserManagement(null)) {
+    if ($unauthorized = self::authorizeUserManagement(null, $id)) {
       return $unauthorized;
     }
     if ($id == auth()->id()) {
