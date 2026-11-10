@@ -8,11 +8,17 @@ use Illuminate\Support\Facades\DB;
 
 class PermissionSeeder extends Seeder
 {
+  use \App\Support\Seeding\GuardsProduction;
+
   /**
    * Run the database seeds.
    */
   public function run(): void
   {
+    if (!$this->refuseIfProduction('PermissionSeeder deletes and rebuilds the entire permissions table')) {
+      return;
+    }
+
     $this->command->info('🔧 Seeding comprehensive permissions...');
 
     // Clear existing permissions

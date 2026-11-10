@@ -35,11 +35,17 @@ use Spatie\Permission\Models\Role;
 
 class DemoSeeder extends Seeder
 {
+  use \App\Support\Seeding\GuardsProduction;
+
   /**
    * Run the database seeds.
    */
   public function run(): void
   {
+    if (!$this->refuseIfProduction('DemoSeeder creates an admin/123456 account')) {
+      return;
+    }
+
     $this->command->info('Seeding Demo data...');
 
       Role::create(['name' => 'admin', 'guard_name' => 'web', 'is_web_access_enabled' => true, 'is_mobile_app_access_enabled' => true]);

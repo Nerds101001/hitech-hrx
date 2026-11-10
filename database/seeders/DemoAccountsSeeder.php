@@ -10,8 +10,14 @@ use Illuminate\Support\Carbon;
 
 class DemoAccountsSeeder extends Seeder
 {
+    use \App\Support\Seeding\GuardsProduction;
+
     public function run(): void
     {
+        if (!$this->refuseIfProduction('DemoAccountsSeeder creates *@demo.com accounts with a known password')) {
+            return;
+        }
+
         $demos = [
             [
                 'first_name'        => 'Demo',

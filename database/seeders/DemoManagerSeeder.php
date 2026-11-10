@@ -15,6 +15,8 @@ use Carbon\Carbon;
 
 class DemoManagerSeeder extends Seeder
 {
+    use \App\Support\Seeding\GuardsProduction;
+
     /**
      * Run the database seeds.
      *
@@ -22,6 +24,10 @@ class DemoManagerSeeder extends Seeder
      */
     public function run()
     {
+        if (!$this->refuseIfProduction('DemoManagerSeeder resets an existing account\'s password')) {
+            return;
+        }
+
         // 1. Ensure a "Manager" Role exists (assuming spatie/laravel-permission or similar)
         // For Payr, roles are usually assigned. Let's create the manager.
         $managerEmail = 'manager@hitechgroup.in';

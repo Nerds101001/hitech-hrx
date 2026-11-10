@@ -3,18 +3,32 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Console\ConfirmableTrait;
 use App\Models\LeaveType;
 use App\Models\LeavePolicyProfile;
 use App\Models\LeavePolicyProfileRule;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * SECURITY (2026-11-10 audit fix): this deletes every LeavePolicyProfileRule
+ * row for the profiles in the hard-coded snapshot below and recreates them
+ * from that snapshot -- with no guard, running it reverts any HR edit made
+ * to those profiles' rules since the snapshot was written, with no prompt.
+ * Added Laravel's own ConfirmableTrait (same mechanism migrate:fresh uses).
+ */
 class SyncLeaveConfiguration extends Command
 {
-    protected $signature = 'hrx:sync-leave-config';
-    protected $description = 'Syncs Leave Types, Profiles, and Rules from Local to Production';
+    use ConfirmableTrait;
+
+    protected $signature = 'hrx:sync-leave-config {--force : Run even in production without confirming}';
+    protected $description = 'Syncs Leave Types, Profiles, and Rules from Local to Production -- OVERWRITES rules for the affected profiles';
 
     public function handle()
     {
+        if (!$this->confirmToProceed('This will DELETE and rebuild leave policy rules for the profiles in this command\'s snapshot, reverting any HR edits made since.')) {
+            return 1;
+        }
+
         $this->info("Starting Leave Configuration Sync (Visibility Patch)...");
 
         $data = $this->getSyncData();

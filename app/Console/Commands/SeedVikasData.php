@@ -3,12 +3,25 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Console\ConfirmableTrait;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * SECURITY (2026-11-10 audit fix): this command hard-deletes a REAL
+ * salesperson's sales_pipelines/sales_pipeline_months rows (default id
+ * 490) and recreates them from the hard-coded dataset below, with no
+ * guard at all -- running it by accident (wrong id, re-run out of habit)
+ * destroys live data with no prompt and no --force requirement. Added
+ * Laravel's own ConfirmableTrait, the same mechanism migrate:fresh uses:
+ * it now always asks "Do you really wish to run this command?" and, in
+ * the production environment, refuses outright unless --force is given.
+ */
 class SeedVikasData extends Command
 {
-    protected $signature   = 'app:seed-vikas-data {salesperson_id=490}';
-    protected $description = 'Seed Vikas Kamlakar sales pipeline demo data';
+    use ConfirmableTrait;
+
+    protected $signature   = 'app:seed-vikas-data {salesperson_id=490} {--force : Run even in production without confirming}';
+    protected $description = 'Seed Vikas Kamlakar sales pipeline demo data -- DELETES AND REBUILDS the given salesperson\'s pipeline rows';
 
     // Positions 0-64 → encoded month key
     // "-s" suffix = sale, "-p" suffix = pending; no suffix = sale only
@@ -35,6 +48,11 @@ class SeedVikasData extends Command
     public function handle(): int
     {
         $spId = (int) $this->argument('salesperson_id');
+
+        if (!$this->confirmToProceed("This will DELETE and rebuild salesperson {$spId}'s sales pipeline rows.")) {
+            return 1;
+        }
+
         $user = DB::table('users')->find($spId);
         if (!$user) {
             $this->error("User {$spId} not found.");
