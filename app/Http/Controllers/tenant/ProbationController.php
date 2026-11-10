@@ -37,7 +37,16 @@ class ProbationController extends Controller
     public function storeEvaluation(Request $request, $id)
     {
         $employee = User::findOrFail($id);
-        
+
+        // SECURITY (2026-11-10 audit fix): showEvaluationForm() checks this;
+        // storeEvaluation() (the endpoint that actually writes the
+        // evaluation, including a 'terminate' recommendation) did not --
+        // any admin.guard passer could file an evaluation for any employee,
+        // not just their own reports.
+        if (!in_array($employee->reporting_to_id, Auth::user()->managerIdentityIds()) && !Auth::user()->hasRole(['hr', 'admin', 'Admin', 'HR'])) {
+            return redirect()->route('tenant.dashboard')->with('error', 'Unauthorized access to evaluation form.');
+        }
+
         $request->validate([
             'job_knowledge' => 'required|string',
             'quality_of_work' => 'required|string',

@@ -249,15 +249,24 @@ Route::middleware([
     Route::middleware(['role_or_permission:admin|hr|accounts|payroll.view|payroll.process'])->group(function () {
       Route::get('payroll', [PayrollController::class, 'index'])->name('payroll.index');
       Route::get('payroll/indexAjax', [PayrollController::class, 'indexAjax'])->name('payroll.indexAjax');
-      Route::post('payroll/generate', [PayrollController::class, 'generate'])->name('payroll.generate');
-      Route::post('payroll/bulkApprove', [PayrollController::class, 'bulkApprove'])->name('payroll.bulkApprove');
-      Route::post('payroll/publishSingle/{id}', [PayrollController::class, 'publishSingle'])->name('payroll.publishSingle');
-      Route::delete('payroll/destroyAjax/{id}', [PayrollController::class, 'destroyAjax'])->name('payroll.destroyAjax');
-      
-      // Salary Breakup Import
-      Route::post('payroll/salary-import/preview', [SalaryImportController::class, 'preview'])->name('payroll.salary-import.preview');
-      Route::post('payroll/salary-import/store', [SalaryImportController::class, 'store'])->name('payroll.salary-import.store');
-      Route::get('payroll/salary-import/download-sample', [SalaryImportController::class, 'downloadSample'])->name('payroll.salary-import.download-sample');
+
+      // SECURITY (2026-11-10 audit fix): generate/bulkApprove/publishSingle/
+      // destroyAjax used to sit in the group above, reachable with the
+      // read-only `payroll.view` permission alone. `payroll.process` is the
+      // permission the registry (config/permissions_registry.php) and the
+      // Accounts role preset actually define for write access -- these
+      // destructive actions now require it specifically.
+      Route::middleware(['role_or_permission:admin|hr|accounts|payroll.process'])->group(function () {
+        Route::post('payroll/generate', [PayrollController::class, 'generate'])->name('payroll.generate');
+        Route::post('payroll/bulkApprove', [PayrollController::class, 'bulkApprove'])->name('payroll.bulkApprove');
+        Route::post('payroll/publishSingle/{id}', [PayrollController::class, 'publishSingle'])->name('payroll.publishSingle');
+        Route::delete('payroll/destroyAjax/{id}', [PayrollController::class, 'destroyAjax'])->name('payroll.destroyAjax');
+
+        // Salary Breakup Import
+        Route::post('payroll/salary-import/preview', [SalaryImportController::class, 'preview'])->name('payroll.salary-import.preview');
+        Route::post('payroll/salary-import/store', [SalaryImportController::class, 'store'])->name('payroll.salary-import.store');
+        Route::get('payroll/salary-import/download-sample', [SalaryImportController::class, 'downloadSample'])->name('payroll.salary-import.download-sample');
+      });
     });
 
     // --- MASTERS --- (explicit gate matching admin.guard's exact current

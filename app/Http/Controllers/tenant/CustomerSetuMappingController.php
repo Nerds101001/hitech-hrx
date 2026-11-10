@@ -34,6 +34,51 @@ class CustomerSetuMappingController extends Controller
             || $user->can('sales_report.manage');
     }
 
+    /**
+     * SECURITY (2026-11-10 audit fix): ported from
+     * CustomerTallyMappingController::scopedCustomerQuery(), which the Tally
+     * twin of this controller gained on 2026-10-28 after the exact same gap
+     * was found there -- this Setu controller was missed at the time.
+     * canVerify() above only checks the acting user's ROLE; it never
+     * confirmed the customer being read or written is actually one that
+     * user is allowed to see. Without this, any manager/CCare/New-Biz user
+     * could read or overwrite sale_amount for any customer company-wide,
+     * not just their own book.
+     */
+    private function scopedCustomerQuery()
+    {
+        $user = Auth::user();
+        $query = Customer::query();
+        if ($user && ($user->hasRole(['admin', 'Admin', 'hr', 'HR']) || $user->can('sales_ops.view_all'))) {
+            return $query;
+        }
+
+        $ids = $user ? \App\Support\SalesScope::allowedUserIds($user) : [0];
+        if ($ids === null) {
+            return $query;
+        }
+
+        return $query->whereHas('salesPipelineRows', function ($q) use ($ids) {
+            $q->where(function ($qq) use ($ids) {
+                $qq->whereIn('salesperson_id', $ids)
+                    ->orWhereIn('ccare_id', $ids)
+                    ->orWhereIn('new_biz_id', $ids)
+                    ->orWhereIn('new_biz_2_id', $ids)
+                    ->orWhereIn('former_new_biz_id', $ids)
+                    ->orWhereExists(function ($s) use ($ids) {
+                        $s->selectRaw('1')->from('sales_pipeline_extra_reps as er')
+                            ->whereColumn('er.sales_pipeline_id', 'sales_pipelines.id')
+                            ->whereIn('er.user_id', $ids);
+                    });
+            });
+        });
+    }
+
+    private function customerVisibleToCurrentUser(Customer $customer): bool
+    {
+        return $this->scopedCustomerQuery()->whereKey($customer->id)->exists();
+    }
+
     private function recentMonthsPayload(?SetuCustomer $setu): ?array
     {
         if (!$setu) {
@@ -84,6 +129,10 @@ class CustomerSetuMappingController extends Controller
      *  plus its nearest Setu candidates (whatever the current status). */
     public function preview(Customer $customer)
     {
+        if (!$this->customerVisibleToCurrentUser($customer)) {
+            return Error::response('You do not have access to this customer.', 403);
+        }
+
         return Success::response([
             'customer' => [
                 'id' => $customer->id,
@@ -123,6 +172,9 @@ class CustomerSetuMappingController extends Controller
     {
         if (!self::canVerify(Auth::user())) {
             return Error::response('You are not allowed to verify customer mappings.');
+        }
+        if (!$this->customerVisibleToCurrentUser($customer)) {
+            return Error::response('You do not have access to this customer.', 403);
         }
 
         // Locked the moment a human confirms it -- no redo, no re-mapping to
@@ -221,6 +273,9 @@ class CustomerSetuMappingController extends Controller
      */
     public function syncCurrentMonthPreview(Customer $customer)
     {
+        if (!$this->customerVisibleToCurrentUser($customer)) {
+            return Error::response('You do not have access to this customer.', 403);
+        }
         if ($customer->setu_match_status !== Customer::STATUS_VERIFIED) {
             return Error::response('This customer is not matched to a Setu customer yet.');
         }
@@ -253,6 +308,9 @@ class CustomerSetuMappingController extends Controller
     {
         if (!self::canVerify(Auth::user())) {
             return Error::response('You are not allowed to verify customer mappings.');
+        }
+        if (!$this->customerVisibleToCurrentUser($customer)) {
+            return Error::response('You do not have access to this customer.', 403);
         }
         if ($customer->setu_match_status !== Customer::STATUS_VERIFIED) {
             return Error::response('This customer is not matched to a Setu customer yet.');
@@ -295,7 +353,10 @@ class CustomerSetuMappingController extends Controller
         // entry (unlike mapSetu(), which saves through the model). Anyone
         // auditing "who verified X" should check whether X was bulk-confirmed
         // (no entry) or individually mapped (full who/when/rename entry).
-        $count = Customer::where('setu_match_status', Customer::STATUS_SUGGESTED)->update([
+        // SECURITY (2026-11-10 audit fix): scoped, same reason as above --
+        // this used to confirm every suggested customer company-wide for
+        // any sales-floor user, not just rows they're allowed to see.
+        $count = $this->scopedCustomerQuery()->where('setu_match_status', Customer::STATUS_SUGGESTED)->update([
             // 'suggested' already means an exact normalized-name match, so
             // this is purely a spelling/casing adoption, same as mapSetu().
             'canonical_name' => DB::raw('setu_matched_name'),
