@@ -77,7 +77,13 @@ require __DIR__ . '/user.php';
 // --- GUEST ROUTES ---
 Route::middleware(['web'])->group(function () {
   Route::get('/auth/login', [AuthController::class, 'login'])->name('auth.login');
-  Route::post('/auth/login', [AuthController::class, 'loginPost'])->name('auth.loginPost');
+  // SECURITY (2026-11-10 audit fix): this used to also re-register
+  // POST /auth/login here, with no throttle middleware and the exact
+  // same URI — Laravel's route table is keyed by method+URI, so this
+  // later registration silently REPLACED the throttled POST route
+  // registered in routes/auth.php, making the login-throttle limiter
+  // dead code. The throttled POST route (name: auth.loginPost) already
+  // exists in routes/auth.php; do not re-register POST /auth/login here.
 
 
   // --- PUBLIC RECRUITMENT ROUTES ---

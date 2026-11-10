@@ -86,6 +86,12 @@ return Application::configure(basePath: dirname(__DIR__))
     $middleware->web(MenuPermissionMiddleware::class);
     $middleware->web(\App\Http\Middleware\SecurityHardenMiddleware::class);
     $middleware->web(\App\Http\Middleware\OnboardingMiddleware::class);
+    // SECURITY (2026-11-10 audit fix): sets up trusting the real edge proxy
+    // IP(s), configured via TRUSTED_PROXIES in .env — see the class doc
+    // comment for why this can't just be `$middleware->trustProxies()` with
+    // env() read right here (this closure runs before .env is loaded; see
+    // the TunnelAccessGate note two lines up for the same constraint).
+    $middleware->prepend(\App\Http\Middleware\ConfigureTrustedProxies::class);
     $middleware->appendToGroup('api', [
       TransformApiResponse::class,
     ]);

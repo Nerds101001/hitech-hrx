@@ -105,11 +105,23 @@ class UserDashboardController extends Controller
 
         // Hard security boundary: privileged accounts can never be entered via
         // delegation, even if a delegation row was somehow created for one —
-        // blocks admin/HR privilege escalation through the switch path. A super
-        // delegate is exempt: it is the top account already, so entering an
-        // admin/HR account grants it nothing it does not already hold.
-        if (!$isSuper && $target->hasRole(['admin', 'Admin', 'super_admin', 'hr', 'HR'])) {
-            \Illuminate\Support\Facades\Log::warning("Delegate switch BLOCKED: user {$me->id} attempted to enter privileged account {$target->id}");
+        // blocks admin/HR privilege escalation through the switch path.
+        //
+        // SECURITY (2026-11-10 audit fix): the super-delegate exemption below
+        // used to apply unconditionally ("it is the top account already, so
+        // entering an admin/HR account grants it nothing it does not already
+        // hold") — but isSuperDelegate() is a config-listed EMAIL check, not a
+        // role check, so that assumption was never actually verified. A
+        // super-delegate account that itself held no admin/hr role could use
+        // this path to log in as any admin with no re-authentication and no
+        // durable audit trail. The exemption now only applies when the
+        // super-delegate actually already holds one of those roles, which is
+        // the condition the original comment assumed was always true.
+        $meIsAlreadyPrivileged = $me->hasRole(['admin', 'Admin', 'super_admin', 'hr', 'HR']);
+        if (!($isSuper && $meIsAlreadyPrivileged) && $target->hasRole(['admin', 'Admin', 'super_admin', 'hr', 'HR'])) {
+            \App\Support\AuthLog::record('delegate_switch_blocked', $me, $me->email, request(), false, [
+                'target_id' => $target->id, 'target_email' => $target->email, 'is_super' => $isSuper,
+            ]);
             return redirect()->back()->with('error', 'Privileged accounts cannot be accessed by delegation.');
         }
 
@@ -120,7 +132,15 @@ class UserDashboardController extends Controller
         $this->assumeIdentity($target);
         session()->save();
 
-        \Illuminate\Support\Facades\Log::info(($isSuper ? 'SUPER delegate switch' : 'Delegate switch') . ": user {$me->id} ({$me->email}) logged in as account {$target->id} ({$target->email})");
+        // SECURITY (2026-11-10 audit fix): a plain Log::info() line in
+        // storage/logs/laravel.log rotates out and nobody reviews it. Every
+        // delegate switch — super or ordinary — is now a durable, queryable
+        // row in the same auth_login_logs table the Login & Security page
+        // already shows, so entering someone else's account is as visible
+        // as a login attempt is.
+        \App\Support\AuthLog::record($isSuper ? 'super_delegate_switch' : 'delegate_switch', $me, $me->email, request(), true, [
+            'target_id' => $target->id, 'target_email' => $target->email,
+        ]);
 
         return redirect('/user/dashboard')->with('success', 'You are now logged in as ' . $target->getFullName() . ' (delegate session).');
     }
@@ -145,6 +165,9 @@ class UserDashboardController extends Controller
             : (int) $current->access_delegate_id === (int) $original->id);
 
         if (!$legitimate) {
+            \App\Support\AuthLog::record('delegate_switch_exit_invalid', $current, $current?->email, request(), false, [
+                'claimed_original_id' => $originalId,
+            ]);
             session()->forget(['delegate_switch_original_id', 'delegate_switch_super']);
             auth()->logout();
             return redirect('/login');
@@ -154,7 +177,9 @@ class UserDashboardController extends Controller
         session()->forget(['delegate_switch_original_id', 'delegate_switch_super']);
         session()->save();
 
-        \Illuminate\Support\Facades\Log::info("Delegate switch: user {$original->id} exited delegated account {$current->id}");
+        \App\Support\AuthLog::record('delegate_switch_exit', $original, $original->email, request(), true, [
+            'exited_account_id' => $current->id,
+        ]);
 
         return redirect($wasSuper ? '/employees' : '/user/dashboard')->with('success', 'Back on your own account.');
     }
