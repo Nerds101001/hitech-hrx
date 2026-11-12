@@ -79,44 +79,58 @@ class LeaveAccrualService
 
                 if ($monthlyIncrement <= 0) continue;
 
-                $balance = LeaveBalance::firstOrNew([
-                    'user_id'       => $user->id,
-                    'leave_type_id' => $rule->leave_type_id,
-                    'tenant_id'     => $user->tenant_id,
-                ]);
+                // SECURITY (2026-11-11 audit fix): lockForUpdate() + a single
+                // transaction spanning the whole read-modify-write below, so
+                // this monthly job can't race a concurrent approval/
+                // cancellation/reconciler run on the same balance row.
+                [$wasGranted, $wasSkipped] = \Illuminate\Support\Facades\DB::transaction(function () use ($user, $rule, $monthlyIncrement, $monthTag) {
+                    $existing = LeaveBalance::where([
+                        'user_id'       => $user->id,
+                        'leave_type_id' => $rule->leave_type_id,
+                        'tenant_id'     => $user->tenant_id,
+                    ])->lockForUpdate()->first();
 
-                // Idempotent: already credited for this month → leave it alone.
-                if (self::alreadyCreditedThisMonth($balance->id, $monthTag)) {
-                    $skipped++;
-                    continue;
-                }
+                    $balance = $existing ?: new LeaveBalance([
+                        'user_id'       => $user->id,
+                        'leave_type_id' => $rule->leave_type_id,
+                        'tenant_id'     => $user->tenant_id,
+                    ]);
 
-                $granted++;
-
-                if ($rule->is_carry_forward) {
-                    // Carry Forward: Increment the existing balance
-                    $balance->balance += $monthlyIncrement;
-                    $balance->accrued_this_year += $monthlyIncrement;
-                    \App\Models\LeaveBalance::$auditReason = $monthTag;
-                } else {
-                    // Reset: Lapse any unused balance first
-                    if ($balance->exists && $balance->balance > 0) {
-                        $balance->balance = 0;
-                        \App\Models\LeaveBalance::$auditReason = "Leave lapsed for last month";
-                        $balance->save();
+                    // Idempotent: already credited for this month → leave it alone.
+                    if (self::alreadyCreditedThisMonth($balance->id, $monthTag)) {
+                        return [false, true];
                     }
 
-                    // Grant the new monthly quota
-                    // Note: We increment 'accrued_this_year' to track annual total
-                    $balance->balance = $monthlyIncrement;
-                    $balance->used    = 0; 
-                    $balance->accrued_this_year += $monthlyIncrement;
-                    $balance->carry_forward_last_year = 0;
+                    if ($rule->is_carry_forward) {
+                        // Carry Forward: Increment the existing balance
+                        $balance->balance += $monthlyIncrement;
+                        $balance->accrued_this_year += $monthlyIncrement;
+                        \App\Models\LeaveBalance::$auditReason = $monthTag;
+                    } else {
+                        // Reset: Lapse any unused balance first
+                        if ($balance->exists && $balance->balance > 0) {
+                            $balance->balance = 0;
+                            \App\Models\LeaveBalance::$auditReason = "Leave lapsed for last month";
+                            $balance->save();
+                        }
 
-                    \App\Models\LeaveBalance::$auditReason = $monthTag;
-                }
+                        // Grant the new monthly quota
+                        // Note: We increment 'accrued_this_year' to track annual total
+                        $balance->balance = $monthlyIncrement;
+                        $balance->used    = 0;
+                        $balance->accrued_this_year += $monthlyIncrement;
+                        $balance->carry_forward_last_year = 0;
 
-                $balance->save();
+                        \App\Models\LeaveBalance::$auditReason = $monthTag;
+                    }
+
+                    $balance->save();
+
+                    return [true, false];
+                });
+
+                $granted += $wasGranted ? 1 : 0;
+                $skipped += $wasSkipped ? 1 : 0;
             }
         }
 
@@ -131,7 +145,13 @@ class LeaveAccrualService
      */
     public static function resetYearlyCarryForward()
     {
-        $users = User::whereNotNull('leave_policy_profile_id')->get();
+        // SECURITY (2026-11-11 audit fix): no status filter meant terminated/
+        // inactive staff had their carry-forward balance rewritten every
+        // April too, even though they're no longer accruing anything.
+        $users = User::whereNotNull('leave_policy_profile_id')
+            ->whereNull('deleted_at')
+            ->where('status', 'active')
+            ->get();
 
         foreach ($users as $user) {
             $profile = $user->leavePolicyProfile;
@@ -145,11 +165,14 @@ class LeaveAccrualService
                 // Max 6 days can be carried forward as per user request, fallback if not set in rule
                 $cap = $rule->carry_forward_max_days !== null ? (float)$rule->carry_forward_max_days : 6.0;
 
+                // SECURITY (2026-11-11 audit fix): lockForUpdate() inside a
+                // transaction, same reasoning as accrueMonthly() above.
+                \Illuminate\Support\Facades\DB::transaction(function () use ($user, $rule, $cap) {
                 $balance = LeaveBalance::where([
                     'user_id'       => $user->id,
                     'leave_type_id' => $rule->leave_type_id,
                     'tenant_id'     => $user->tenant_id,
-                ])->first();
+                ])->lockForUpdate()->first();
 
                 if ($balance) {
                     $oldBalance = $balance->balance;
@@ -162,9 +185,10 @@ class LeaveAccrualService
                     
                     Log::info("April Reset for User {$user->id}, LeaveType {$rule->leave_type_id}. Carry Forward: {$balance->carry_forward_last_year}");
                 }
+                });
             }
         }
-        
+
         Log::info("Yearly (April) carry-forward reset processed for " . count($users) . " users.");
     }
 

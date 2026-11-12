@@ -132,6 +132,14 @@ class LeaveRequest extends Model implements AuditableContract
   protected static function booted()
   {
       $processApproval = function ($leaveRequest) {
+        // SECURITY (2026-11-11 audit fix): the whole approval pipeline below
+        // (balance deduction, attendance creation, is_lwp update) is now one
+        // transaction, with lockForUpdate() on the balance row(s) it reads
+        // and writes. Two concurrent approvals (two managers, or an approval
+        // racing the nightly reconciler/accrual jobs) used to both read the
+        // same $balance->used, both pass the available-balance check, and
+        // only one deduction would actually stick -- a lost update.
+        \Illuminate\Support\Facades\DB::transaction(function () use ($leaveRequest) {
           $user        = $leaveRequest->user;
           $isPaidType  = $leaveRequest->leaveType->is_paid;
           $leaveTypeCode = $leaveRequest->leaveType->code;
@@ -148,11 +156,25 @@ class LeaveRequest extends Model implements AuditableContract
               $deductLeaveTypeId = $plType->id;
           }
 
-          $balance = LeaveBalance::firstOrCreate([
-              'user_id'       => $user->id,
-              'leave_type_id' => $deductLeaveTypeId,
-              'tenant_id'     => $leaveRequest->tenant_id,
-          ]);
+          // SECURITY (2026-11-11 audit fix): firstOrCreate() does not lock --
+          // fetch with lockForUpdate() inside the transaction above instead,
+          // so a second concurrent approval blocks here until this one
+          // commits, rather than racing it on a stale $balance->used.
+          $lockBalance = function (int $leaveTypeId) use ($user, $leaveRequest) {
+              $existing = LeaveBalance::where([
+                  'user_id'       => $user->id,
+                  'leave_type_id' => $leaveTypeId,
+                  'tenant_id'     => $leaveRequest->tenant_id,
+              ])->lockForUpdate()->first();
+
+              return $existing ?: LeaveBalance::create([
+                  'user_id'       => $user->id,
+                  'leave_type_id' => $leaveTypeId,
+                  'tenant_id'     => $leaveRequest->tenant_id,
+              ]);
+          };
+
+          $balance = $lockBalance($deductLeaveTypeId);
 
           // Legacy "Paid Leave" (PL) balances left over from before the ALP
           // consolidation still hold real unused days for some employees
@@ -160,11 +182,7 @@ class LeaveRequest extends Model implements AuditableContract
           // Fall back to that pool when ALP itself is insufficient, instead
           // of marking the leave unpaid while earned leave sits stranded.
           $legacyBalance = ($pooledIntoAlp && $legacyPaidType)
-              ? LeaveBalance::firstOrCreate([
-                    'user_id'       => $user->id,
-                    'leave_type_id' => $legacyPaidType->id,
-                    'tenant_id'     => $leaveRequest->tenant_id,
-                ])
+              ? $lockBalance($legacyPaidType->id)
               : null;
 
           $tempDate  = $leaveRequest->from_date->copy();
@@ -338,6 +356,7 @@ class LeaveRequest extends Model implements AuditableContract
                   ]);
               });
           }
+        });
       };
 
       static::created(function ($leaveRequest) use ($processApproval) {
@@ -385,14 +404,20 @@ class LeaveRequest extends Model implements AuditableContract
               ) - (float)($leaveRequest->lwp_days ?? 0);
 
               if ($paidDaysToRefund > 0) {
-                  $balance = LeaveBalance::where('user_id', $leaveRequest->user_id)
-                      ->where('leave_type_id', $refundLeaveTypeId)
-                      ->first();
+                  // SECURITY (2026-11-11 audit fix): same read-modify-write
+                  // race as the approval path above -- lock the row for the
+                  // duration of the read+write, inside a transaction.
+                  \Illuminate\Support\Facades\DB::transaction(function () use ($leaveRequest, $refundLeaveTypeId, $paidDaysToRefund) {
+                      $balance = LeaveBalance::where('user_id', $leaveRequest->user_id)
+                          ->where('leave_type_id', $refundLeaveTypeId)
+                          ->lockForUpdate()
+                          ->first();
 
-                  if ($balance) {
-                      $balance->used = max(0, $balance->used - $paidDaysToRefund);
-                      $balance->save();
-                  }
+                      if ($balance) {
+                          $balance->used = max(0, $balance->used - $paidDaysToRefund);
+                          $balance->save();
+                      }
+                  });
               }
 
               // The other half of this date still approved: the day is still half

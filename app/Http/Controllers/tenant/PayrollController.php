@@ -263,8 +263,15 @@ class PayrollController extends Controller
                 return Error::response("Cannot delete a record that has already been paid.", 400);
             }
 
-            if ($record) $record->delete();
-            $payslip->delete();
+            // SECURITY (2026-11-11 audit fix): forceDelete, not a soft delete.
+            // A soft-deleted row still occupies the new (user_id, period)
+            // unique constraint on payroll_records -- regenerating for the
+            // same period after "deleting" a draft this way would otherwise
+            // hit a duplicate-key error. Nothing in the app reads trashed
+            // payroll_records/payslips, so there's no recovery view relying
+            // on the soft-delete here.
+            if ($record) $record->forceDelete();
+            $payslip->forceDelete();
 
             return Success::response(null, "Payroll record deleted successfully.");
         } catch (\Exception $e) {

@@ -45,12 +45,29 @@ class LeaveAttendanceReconciler
      */
     public const APPLIES_FROM = '2026-08-01';
 
-    /** Total refunded to a request can never exceed the days it actually paid for. */
+    /**
+     * Total refunded to a request can never exceed the days it actually paid
+     * for.
+     *
+     * SECURITY (2026-11-11 audit fix): this used to be a raw calendar-day
+     * span (diffInDays + 1), but LeaveRequest::processApproval() only ever
+     * deducts WORKING days (LeavePolicyService::calculateWorkingDays()). A
+     * Fri-Mon leave spans 4 calendar days but only deducted 2 (Fri, Mon) if
+     * the weekend was off; capping at the calendar-day figure let a Sunday
+     * punch be refunded as if it had been deducted in the first place, on
+     * top of the Sunday-working comp-off Attendance::saved() already credits
+     * into the same pool. Mirrors the exact calculation processApproval()
+     * and its own cancel-refund path already use.
+     */
     private static function paidDaysOf(LeaveRequest $leave): float
     {
-        $total = $leave->is_half_day
-            ? 0.5
-            : (Carbon::parse($leave->from_date)->diffInDays(Carbon::parse($leave->to_date)) + 1);
+        $total = \App\Services\LeavePolicyService::calculateWorkingDays(
+            $leave->user,
+            $leave->leave_type_id,
+            $leave->from_date->toDateString(),
+            $leave->to_date->toDateString(),
+            (bool) $leave->is_half_day
+        );
 
         return max(0.0, $total - (float) ($leave->lwp_days ?? 0));
     }
@@ -128,8 +145,23 @@ class LeaveAttendanceReconciler
             $end    = Carbon::parse($leave->to_date);
 
             while ($cursor->lte($end)) {
-                $covered++;
                 $date = $cursor->toDateString();
+
+                // SECURITY (2026-11-11 audit fix): only working days were ever
+                // deducted by processApproval() (see paidDaysOf() above) — a
+                // Sunday/holiday/weekly-off inside the leave's date range was
+                // never paid for by this leave in the first place, so it must
+                // never be counted toward $covered/$attended or credited here.
+                // Previously every calendar day was scanned, so a Sunday punch
+                // inside a leave span got refunded as a "conflict" on top of
+                // the Sunday-working comp-off Attendance::saved() already
+                // credits into the same pool — a double credit.
+                if (!\App\Services\LeavePolicyService::isWorkingDay($leave->user, $cursor)) {
+                    $cursor->addDay();
+                    continue;
+                }
+
+                $covered++;
 
                 // Approving a leave CREATES attendance rows for the covered days,
                 // so "a row exists" proves nothing. Only a row that is not the
@@ -309,10 +341,18 @@ class LeaveAttendanceReconciler
     private static function credit(LeaveRequest $leave, int $poolTypeId, float $days, string $date): void
     {
         DB::transaction(function () use ($leave, $poolTypeId, $days, $date) {
-            $balance = LeaveBalance::firstOrCreate(
-                ['user_id' => $leave->user_id, 'leave_type_id' => $poolTypeId],
-                ['tenant_id' => $leave->tenant_id, 'balance' => 0, 'used' => 0, 'accrued_this_year' => 0]
-            );
+            // SECURITY (2026-11-11 audit fix): lockForUpdate() for the
+            // duration of this read-modify-write, so this nightly job can't
+            // race a concurrent approval/cancellation on the same balance.
+            $balance = LeaveBalance::where(['user_id' => $leave->user_id, 'leave_type_id' => $poolTypeId])
+                ->lockForUpdate()
+                ->first();
+            if (!$balance) {
+                $balance = LeaveBalance::create(
+                    ['user_id' => $leave->user_id, 'leave_type_id' => $poolTypeId,
+                     'tenant_id' => $leave->tenant_id, 'balance' => 0, 'used' => 0, 'accrued_this_year' => 0]
+                );
+            }
 
             // Give the day back by reducing what was consumed, never by inflating
             // the entitlement — used can never go below zero.

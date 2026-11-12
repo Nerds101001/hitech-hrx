@@ -26,8 +26,15 @@ return Application::configure(basePath: dirname(__DIR__))
   )
   ->withSchedule(function (\Illuminate\Console\Scheduling\Schedule $schedule) {
     $schedule->command('payroll:auto-generate')->lastDayOfMonth('23:00');
-    $schedule->command('leave:accrue')->monthlyOn(1, '00:00');
+    // SECURITY (2026-11-11 audit fix): leave:reset-yearly MUST run before
+    // leave:accrue on 1 April. Both used to fire at the same 00:00 slot; due
+    // events run in registration order, so accrue ran first every carry-
+    // forward employee above the cap lost up to a month's leave (reset then
+    // capped a balance that already included April's new grant, and zeroed
+    // accrued_this_year for the FY on top of April's accrual). Giving reset
+    // an earlier time slot removes any dependency on registration order.
     $schedule->command('leave:reset-yearly')->yearlyOn(4, 1, '00:00');
+    $schedule->command('leave:accrue')->monthlyOn(1, '00:10');
     /* Keep the audit table small. `audits` grows with every model write and never
        shrinks; this moves anything over 12 months into audits_archive (nothing is
        deleted). Runs on the 2nd so it never contends with the 1st-of-month leave
