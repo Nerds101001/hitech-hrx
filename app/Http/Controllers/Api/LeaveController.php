@@ -119,17 +119,22 @@ class LeaveController extends Controller
     $leaveRequestId = reset($req);
 
     if ($leaveRequestId == null) {
-      Error::response('Leave request Id is required');
+      return Error::response('Leave request Id is required');
     }
 
-    $leaveRequest = LeaveRequest::find($leaveRequestId);
+    // SECURITY (2026-11-11 audit fix): scoped to the caller's own leave
+    // requests -- this used to be an unscoped find(), so any valid mobile
+    // token could cancel ANY user's leave by ID, including already-approved
+    // ones (the status guard below was dead code: its Error::response() was
+    // never returned, so execution fell through and cancelled it anyway).
+    $leaveRequest = LeaveRequest::where('user_id', auth()->id())->find($leaveRequestId);
 
     if ($leaveRequest == null) {
-      Error::response('Leave request not found');
+      return Error::response('Leave request not found');
     }
 
     if ($leaveRequest->status != LeaveRequestStatus::PENDING) {
-      Error::response('Leave request cannot be cancelled');
+      return Error::response('Leave request cannot be cancelled');
     }
 
     $leaveRequest->status = LeaveRequestStatus::CANCELLED;

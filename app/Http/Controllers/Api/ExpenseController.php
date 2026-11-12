@@ -79,7 +79,10 @@ class ExpenseController extends Controller
 
   public function cancel(Request $request)
   {
-    $expenseRequest = ExpenseRequest::find($request->id);
+    // SECURITY (2026-11-11 audit fix): scoped to the caller's own expense
+    // requests -- this used to be an unscoped find(), so any valid mobile
+    // token could cancel any other user's expense request by ID.
+    $expenseRequest = ExpenseRequest::where('user_id', auth()->id())->find($request->id);
 
     if ($expenseRequest == null) {
       return Error::response('Expense Request not found');
