@@ -1400,7 +1400,7 @@
                                                         @endif
                                                         <button class="btn btn-xs btn-outline-hitech rounded-pill px-3" style="font-size: 0.65rem;" 
                                                                 data-bs-toggle="modal" data-bs-target="#modalAddUserDocument" 
-                                                                onclick="setDocModal('{{ $doc['name'] }}', '{{ $docNumber ?? '' }}')">Request Update</button>
+                                                                onclick="setDocModal('{{ $doc['name'] }}', '{{ addslashes($docNumber ?? '') }}')">Request Update</button>
                                                     @else
                                                         <button class="btn btn-xs btn-hitech rounded-pill px-3" style="font-size: 0.65rem; background-color: #127464; color: #fff;" 
                                                                 data-bs-toggle="modal" data-bs-target="#modalAddUserDocument" 

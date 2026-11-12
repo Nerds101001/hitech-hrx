@@ -1690,7 +1690,7 @@
                                                         </div>
                                                         <button type="button"
                                                             class="btn btn-xs btn-hitech-primary rounded-pill px-4"
-                                                            onclick="viewDocumentPopup('{{ $user->getChequeUrl() }}', 'Cancelled Cheque', '{{ $bank->account_number }}')">
+                                                            onclick="viewDocumentPopup('{{ $user->getChequeUrl() }}', 'Cancelled Cheque', '{{ addslashes($bank->account_number) }}')">
                                                             <i class="bx bx-show me-1"></i> View Attachment
                                                         </button>
                                                     </div>
@@ -2188,13 +2188,13 @@
                                                                 <a href="javascript:void(0)"
                                                                     class="btn btn-hitech-secondary btn-xs rounded-pill px-3"
                                                                     style="font-size: 0.65rem;"
-                                                                    onclick="viewDocumentPopup('{{ $docFileUrl }}', '{{ $doc['name'] }}', '{{ $docNumber }}')"><i
+                                                                    onclick="viewDocumentPopup('{{ $docFileUrl }}', '{{ $doc['name'] }}', '{{ addslashes($docNumber) }}')"><i
                                                                         class="bx bx-show me-1"></i>View</a>
                                                             @elseif($docNumber && $docNumber !== 'N/A')
                                                                 <a href="javascript:void(0)"
                                                                     class="btn btn-hitech-secondary btn-xs rounded-pill px-3"
                                                                     style="font-size: 0.65rem;"
-                                                                    onclick="viewDocumentNumber('{{ $doc['name'] }}', '{{ $docNumber }}')"><i
+                                                                    onclick="viewDocumentNumber('{{ $doc['name'] }}', '{{ addslashes($docNumber) }}')"><i
                                                                         class="bx bx-show me-1"></i>View No.</a>
                                                             @endif
                                                             <button class="btn btn-xs btn-outline-hitech rounded-pill px-3"

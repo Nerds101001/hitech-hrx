@@ -329,7 +329,7 @@
                                                                 <td class="small font-monospace text-muted text-center">{{ $user->matric_marksheet_no ?? 'N/A' }}</td>
                                                                 <td class="pe-4 text-center">
                                                                     @if($user->getMatricUrl())
-                                                                        <button type="button" class="btn btn-hitech-pill-outline btn-xs px-3" onclick="viewDocumentPopup('{{ $user->getMatricUrl() }}', 'Matric Certificate', '{{ $user->matric_marksheet_no }}')">View Doc</button>
+                                                                        <button type="button" class="btn btn-hitech-pill-outline btn-xs px-3" onclick="viewDocumentPopup('{{ $user->getMatricUrl() }}', 'Matric Certificate', '{{ addslashes($user->matric_marksheet_no) }}')">View Doc</button>
                                                                     @else
                                                                         <span class="badge bg-label-secondary badge-xs">Not Filed</span>
                                                                     @endif

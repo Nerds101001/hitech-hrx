@@ -855,9 +855,9 @@
                                                     @if($docFile)
                                                         <a href="javascript:void(0)" class="btn btn-xs rounded-pill px-3" style="font-size: 0.65rem; background:#127464; color:#fff; border:1px solid #127464;" onclick="viewDocumentPopup('{{ \App\Helpers\FileSecurityHelper::generateSecureUrl($docFile) }}', '{{ $doc['name'] }}')"><i class="bx bx-show me-1"></i>View</a>
                                                     @elseif($docNumber && $docNumber !== 'N/A')
-                                                        <a href="javascript:void(0)" class="btn btn-xs rounded-pill px-3" style="font-size: 0.65rem; background:#127464; color:#fff; border:1px solid #127464;" onclick="viewDocumentNumber('{{ $doc['name'] }}', '{{ $docNumber }}')"><i class="bx bx-show me-1"></i>View</a>
+                                                        <a href="javascript:void(0)" class="btn btn-xs rounded-pill px-3" style="font-size: 0.65rem; background:#127464; color:#fff; border:1px solid #127464;" onclick="viewDocumentNumber('{{ $doc['name'] }}', '{{ addslashes($docNumber) }}')"><i class="bx bx-show me-1"></i>View</a>
                                                     @endif
-                                                    <button class="btn btn-xs btn-outline-hitech rounded-pill px-3" style="font-size: 0.65rem;" data-bs-toggle="modal" data-bs-target="#modalAddUserDocument" onclick="setDocModal('{{ $doc['name'] }}', '{{ $docNumber }}')">Update</button>
+                                                    <button class="btn btn-xs btn-outline-hitech rounded-pill px-3" style="font-size: 0.65rem;" data-bs-toggle="modal" data-bs-target="#modalAddUserDocument" onclick="setDocModal('{{ $doc['name'] }}', '{{ addslashes($docNumber) }}')">Update</button>
                                                 @else
                                                     <button class="btn btn-xs btn-hitech rounded-pill px-3" style="font-size: 0.65rem; background-color: #127464; color: #fff;" data-bs-toggle="modal" data-bs-target="#modalAddUserDocument" onclick="setDocModal('{{ $doc['name'] }}', '')">Upload</button>
                                                 @endif
