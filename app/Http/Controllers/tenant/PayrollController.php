@@ -205,6 +205,10 @@ class PayrollController extends Controller
                     if ($payslip->payrollRecord) {
                         $payslip->payrollRecord->status = 'approved';
                         $payslip->payrollRecord->save();
+                        // SECURITY (2026-11-11 audit fix): one-time adjustments/
+                        // loans are only actually consumed now, on approval --
+                        // see PayrollService::finalizeConsumption().
+                        $this->payrollService->finalizeConsumption($payslip->payrollRecord);
                     }
                 }
             });
@@ -235,6 +239,7 @@ class PayrollController extends Controller
                 if ($payslip->payrollRecord) {
                     $payslip->payrollRecord->status = 'approved';
                     $payslip->payrollRecord->save();
+                    $this->payrollService->finalizeConsumption($payslip->payrollRecord);
                 }
             });
 

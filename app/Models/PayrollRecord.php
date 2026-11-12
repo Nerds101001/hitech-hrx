@@ -37,6 +37,8 @@ class PayrollRecord extends Model implements AuditableContract
     'epf',
     'esic',
     'month_calculation_mode',
+    'pending_consumed_adjustment_ids',
+    'pending_consumed_loan_ids',
   ];
 
 
@@ -53,6 +55,8 @@ class PayrollRecord extends Model implements AuditableContract
     'pt' => 'float',
     'epf' => 'float',
     'esic' => 'float',
+    'pending_consumed_adjustment_ids' => 'array',
+    'pending_consumed_loan_ids' => 'array',
   ];
 
   public function payrollCycle()

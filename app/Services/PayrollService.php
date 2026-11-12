@@ -251,7 +251,8 @@ class PayrollService
             $totalDeductions += $actualPt + $actualEpf + $actualEsic;
 
             // 3. Auto Loan Deduction
-            $loanDeduction = $this->calculateLoanDeduction($user);
+            $loanInfo = $this->calculateLoanDeduction($user);
+            $loanDeduction = $loanInfo['total'];
             $totalDeductions += $loanDeduction;
 
             // Final Gross and Net Salary
@@ -286,6 +287,13 @@ class PayrollService
                 'epf' => $actualEpf,
                 'esic' => $actualEsic,
                 'month_calculation_mode' => $mode,
+                // SECURITY (2026-11-11 audit fix): the one-time adjustments and
+                // loans that WOULD be consumed by this draft -- not consumed
+                // yet. Actually deleting the adjustment / marking the loan
+                // repaid happens once, at approval (see finalizeConsumption()),
+                // so regenerating a still-draft record never loses this data.
+                'pending_consumed_adjustment_ids' => $adjustments['consumable_adjustment_ids'],
+                'pending_consumed_loan_ids' => $loanInfo['loan_ids'],
             ]);
 
             // 5. Create Payslip
@@ -501,6 +509,7 @@ class PayrollService
         $percentBase = $payableGross !== null ? $payableGross : $baseSalary;
         $benefitsTotal = 0;
         $deductionsTotal = 0;
+        $consumableAdjustmentIds = [];
 
         // Fetch Global and User-specific adjustments
         $adjustments = PayrollAdjustment::where(function($q) use ($user) {
@@ -519,15 +528,22 @@ class PayrollService
                 $deductionsTotal += $amount;
             }
 
-            // Consume one-time employee adjustments so they don't apply next month
+            // SECURITY (2026-11-11 audit fix): one-time employee adjustments
+            // used to be delete()'d right here, during draft generation --
+            // regenerating a still-unapproved draft (routine: correct
+            // attendance, re-run generate) permanently lost the adjustment
+            // before it was ever actually paid out. Only record which ones
+            // WOULD be consumed; finalizeConsumption() deletes them for
+            // real, once, when the record is actually approved.
             if ($adj->user_id !== null && $adj->applicability === 'employee') {
-                $adj->delete();
+                $consumableAdjustmentIds[] = $adj->id;
             }
         }
 
         return [
             'benefits_total' => $benefitsTotal,
-            'deductions_total' => $deductionsTotal
+            'deductions_total' => $deductionsTotal,
+            'consumable_adjustment_ids' => $consumableAdjustmentIds,
         ];
     }
 
@@ -537,24 +553,55 @@ class PayrollService
     private function calculateLoanDeduction($user)
     {
         // Simple logic: Deduct any approved loan that hasn't been fully paid
-        // In a real system, you'd have installments. 
+        // In a real system, you'd have installments.
         // For this version, we'll deduct the 'approved_amount' once and mark the model as processed?
         // Actually, let's just look for 'approved' loans.
-        
+
         $loans = LoanRequest::where('user_id', $user->id)
             ->where('status', 'approved')
             ->get();
 
         $totalLoanDeduction = 0;
+        $loanIds = [];
         foreach ($loans as $loan) {
             $totalLoanDeduction += $loan->approved_amount;
-            
-            // Mark loan as 'deducted' or 'closed' so it's not deducted again next month
-            // This is a simple implementation.
-            $loan->status = 'repaid'; 
-            $loan->save();
+            // SECURITY (2026-11-11 audit fix): no longer marked 'repaid' here --
+            // see finalizeConsumption(). Marking it during draft generation
+            // meant regenerating the draft (e.g. after correcting attendance)
+            // left the loan permanently marked repaid even though nothing had
+            // actually been approved/paid yet.
+            $loanIds[] = $loan->id;
         }
 
-        return $totalLoanDeduction;
+        return [
+            'total' => $totalLoanDeduction,
+            'loan_ids' => $loanIds,
+        ];
+    }
+
+    /**
+     * Actually consume the one-time adjustments and loans a payroll record's
+     * draft generation identified as deductible, now that the record has
+     * been approved. Safe to call more than once for the same record: it
+     * only acts on adjustments that still exist and loans still 'approved',
+     * so a second approval attempt (or an approval of an already-approved
+     * record) is a no-op rather than a double deduction of something else.
+     */
+    public function finalizeConsumption(PayrollRecord $record): void
+    {
+        $adjustmentIds = $record->pending_consumed_adjustment_ids ?? [];
+        if ($adjustmentIds !== []) {
+            PayrollAdjustment::whereIn('id', $adjustmentIds)
+                ->where('applicability', 'employee')
+                ->whereNotNull('user_id')
+                ->delete();
+        }
+
+        $loanIds = $record->pending_consumed_loan_ids ?? [];
+        if ($loanIds !== []) {
+            LoanRequest::whereIn('id', $loanIds)
+                ->where('status', 'approved')
+                ->update(['status' => 'repaid']);
+        }
     }
 }
