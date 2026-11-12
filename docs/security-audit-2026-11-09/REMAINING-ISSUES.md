@@ -42,7 +42,7 @@ Everything below is **still fully open** — not fixed in code, not deployed. Co
 
 **Mobile API**
 - Chat API has zero participant checks on all 10 endpoints — read any conversation, inject messages into any chat, add yourself to any group, re-share any file.
-- Leave/expense "cancel" endpoints: an ownership check is missing *and* the existing status-guard has a missing `return`, so anyone can cancel anyone else's leave, including already-approved ones.
+- ~~Leave/expense "cancel" endpoints: an ownership check is missing *and* the existing status-guard has a missing `return`~~ **FIXED 2026-11-12, committed, not yet deployed:** both now scope to `auth()->id()`, and the leave guard's `Error::response()` calls are actually `return`ed.
 - Mobile directory endpoints (`Api/UserController`) dump email/phone/DOB/joining date of every active employee to any valid token, with an uncapped page size.
 - Agora App ID + App Certificate are hard-coded in `Api/CallController.php:118-119` — anyone with access to the source can mint call tokens for any channel.
 - Telephony recording proxy fetches a vendor-pushed, unvalidated URL server-side and streams it to the browser — an SSRF read primitive.
@@ -52,21 +52,24 @@ Everything below is **still fully open** — not fixed in code, not deployed. Co
 - Razorpay currency and user-count are taken from the client with no validation.
 - PayPal client secret is written to `storage/logs/laravel.log` on every add-user attempt.
 
-**Business logic / data integrity**
-- Payroll draft generation deletes one-time adjustments and marks loans "repaid" as a side effect of *generating* the draft, before it's approved — regenerating a draft loses that money.
-- The scheduled `leave:accrue` job runs before `leave:reset-yearly` on 1 April, so the year's leave grant gets wiped by the reset that should have run first.
-- The nightly leave/attendance reconciler compares calendar days against a working-day deduction — a Sunday punch during approved leave is refunded *and* earns comp-off, every night, with `--apply`.
-- No row locking or transactions anywhere in the leave/payroll balance code; no unique database constraint on `attendances` or `payroll_records` — concurrent requests can produce duplicate balance or payroll rows.
+**Business logic / data integrity — FIXED 2026-11-12, committed, not yet deployed:**
+- ~~Payroll draft generation deletes one-time adjustments and marks loans "repaid" as a side effect of *generating* the draft, before it's approved — regenerating a draft loses that money.~~ Draft generation now only records which adjustment/loan IDs *would* be consumed; the actual delete/mark-repaid happens once, via `PayrollService::finalizeConsumption()`, at approval (`bulkApprove`/`publishSingle`). Migration adds `pending_consumed_adjustment_ids`/`pending_consumed_loan_ids` to `payroll_records`.
+- ~~The scheduled `leave:accrue` job runs before `leave:reset-yearly` on 1 April~~ Reset now scheduled before accrue (`bootstrap/app.php`); `resetYearlyCarryForward()` also filters to active, non-deleted users only.
+- ~~The nightly leave/attendance reconciler compares calendar days against a working-day deduction~~ `LeaveAttendanceReconciler::paidDaysOf()` now uses the same `calculateWorkingDays()` approval itself uses; the main loop skips non-working days entirely, so a Sunday punch is no longer double-/triple-credited.
+- ~~No row locking or transactions anywhere in the leave/payroll balance code; no unique database constraint on `attendances` or `payroll_records`~~ `LeaveRequest`'s approval and cancellation-refund balance writes, `LeaveAttendanceReconciler::credit()`, and both `LeaveAccrualService` jobs now run inside `DB::transaction()` + `lockForUpdate()`. Added a unique `(user_id, period)` constraint to `payroll_records` (verified 0 existing duplicates first) and fixed `leave_balances`' unique key, which had never actually fired (its `tenant_id` is NULL on every row — TenantTrait's own scope was disabled 2026-08-01 — and MySQL treats NULL as distinct from NULL in a unique index); replaced with `(user_id, leave_type_id)`. `destroyAjax` now force-deletes instead of soft-deleting so it can't collide with the new payroll_records constraint on regeneration.
+  - **Not done — `attendances` still has no uniqueness constraint.** It has no dedicated date column (only a full `check_in_time` datetime) and is a large, actively-written table; adding one needs a generated/stored date column plus a maintenance window, not a blind migration. Flagged for a dedicated follow-up, not attempted here.
 
 **Other authorization**
 - A customer delete-request route (`DELETE sales-report/{id}`) still soft-deletes any customer directly, bypassing the approval-gated delete-request flow. *(Deliberately left — see "explicitly deferred" above.)*
 
+**Attribute-context XSS on HR pages — FIXED 2026-11-12, committed, not yet deployed:**
+- ~~a lowest-privilege employee's free-text document number / bank account number is echoed inside an `onclick="...('{{ $x }}')"` handler~~ `addslashes()` applied before interpolation at every remaining occurrence (`employees/view.blade.php`, `onboarding/review.blade.php`, `employee-self-profile.blade.php`, `my-profile.blade.php`), matching the pattern already in use at `employees/view.blade.php:2353`. The MEDIUM CRM-contact-phone instance of the same bug (`crm-clients/profile.blade.php`) is a separate, lower-severity finding and was left untouched — not "HR pages."
+
 **Still-open production/infra items (config, not git files)**
-- Backups remain unencrypted (`BACKUP_ARCHIVE_PASSWORD` is unset) and stored on the same host as the app — the download route is locked to admin now, but the file itself is still a plain zip sitting next to the application.
+- Backup encryption: `spatie/laravel-backup` is already wired for it (`config/backup.php:167` reads `BACKUP_ARCHIVE_PASSWORD`) — no code change needed, it just needs a real password value set in prod's `.env` when you're ready. I didn't invent one myself, same as `TRUSTED_PROXIES`.
 - `app/Console/Commands` / cron: full production DB dumps are also written in plaintext elsewhere on the server (outside the deployment scripts you asked me to leave alone).
-- Laravel 11.55.0 is past its security-support window; `composer audit` reports 47 advisories across 17 packages.
-- `npm audit` reports 54 vulnerabilities (3 critical: `swiper`, `protobufjs`, `websocket-driver`).
-- Attribute-context XSS on HR pages: a lowest-privilege employee's free-text document number / bank account number is echoed inside an `onclick="...('{{ $x }}')"` handler, which can break out into script when a Manager or HR views it.
+- Laravel 11.55.0 is past its security-support window; `composer audit` reports 47 advisories across 17 packages. **Not attempted** — a framework major/minor bump needs its own dedicated pass (changelog review + full regression testing), not something to do inside a batch of targeted fixes.
+- `npm audit` reports 54 vulnerabilities (3 critical: `swiper`, `protobufjs`, `websocket-driver`). **Not attempted**, same reasoning.
 
 ## MEDIUM (≈80 remaining)
 
