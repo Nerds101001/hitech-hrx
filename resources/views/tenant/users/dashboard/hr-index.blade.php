@@ -298,11 +298,15 @@
         @else
           <ul class="adc-appr adc-rail-scroll">
             @foreach(collect($pendingApprovals)->take(10) as $a)
-              @php $tmap=['Leave'=>'info','Expense'=>'warning','Document'=>'primary','Loan'=>'danger']; $t=$tmap[$a['type']]??'primary'; @endphp
-              <li data-approve data-type="{{ $a['type'] }}" data-id="{{ $a['id'] ?? '' }}">
+              @php $tmap=['Leave'=>'info','Expense'=>'warning','Document'=>'primary','Loan'=>'danger','Off-Day Approval'=>'warning']; $t=$tmap[$a['type']]??'primary'; @endphp
+              <li @if($a['type'] !== 'Off-Day Approval') data-approve data-type="{{ $a['type'] }}" data-id="{{ $a['id'] ?? '' }}" @endif>
                 <img src="{{ $a['avatar'] ?? '' }}" class="adc-appr-av" onerror="this.src='https://ui-avatars.com/api/?name={{ urlencode($a['user'] ?? 'U') }}&background=0d9488&color=fff'" alt="">
                 <div class="adc-appr-body"><div class="adc-appr-name">{{ $a['user'] ?? 'N/A' }} <span class="adc-badge adc-tone-{{ $t }}" style="font-size:.6rem">{{ $a['type'] }}</span></div><div class="adc-appr-meta">{{ $a['details'] ?? $a['type'] }}</div></div>
-                <span class="adc-act"><button class="adc-ok" data-act="approve" title="Approve"><i class="bx bx-check"></i></button><button class="adc-no" data-act="reject" title="Reject"><i class="bx bx-x"></i></button></span>
+                @if($a['type'] === 'Off-Day Approval')
+                  <span class="adc-act"><a href="{{ url('/attendance') }}" class="adc-ok" title="Attach approval proof"><i class="bx bx-paperclip"></i></a></span>
+                @else
+                  <span class="adc-act"><button class="adc-ok" data-act="approve" title="Approve"><i class="bx bx-check"></i></button><button class="adc-no" data-act="reject" title="Reject"><i class="bx bx-x"></i></button></span>
+                @endif
               </li>
             @endforeach
           </ul>
