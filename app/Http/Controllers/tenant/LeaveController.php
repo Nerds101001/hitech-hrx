@@ -116,12 +116,44 @@ class LeaveController extends Controller
         $q->withTrashed(); // old requests may point to soft-deleted types; still show their name
       }]);
       $odQuery = OutdoorDuty::query()->with(['user', 'user.department', 'approvedBy']);
+      // Off-Day Approval / Miss-Punch Correction: both sourced from Attendance,
+      // scoped identically to $leaveQuery/$odQuery below (manager/delegate/
+      // employee filter) so they can never leak outside what this viewer is
+      // already allowed to see on this page. Off-day additionally narrows to
+      // Sunday/Saturday rows or a date with a full holiday in range (same
+      // cheap, loose net as DashboardController's pending-approvals card) -
+      // without it, every ordinary Present day with no attachment (almost
+      // all of them) becomes a resolve() candidate on every table draw.
+      $recentFullHolidayDates = \App\Models\Holiday::where('holiday_type', 'full')
+          ->where('date', '>=', now()->subDays(60))
+          ->pluck('date')
+          ->map(fn ($d) => \Carbon\Carbon::parse($d)->toDateString())
+          ->unique()
+          ->all();
+      $offDayQuery = Attendance::query()->with('user.department')
+          ->where(function ($q) {
+              $q->whereNull('attachment')->orWhereNull('approved_at');
+          })
+          ->whereNotNull('check_in_time')->whereNotNull('check_out_time')
+          ->where('check_in_time', '>=', now()->subDays(60))
+          ->where(function ($q) use ($recentFullHolidayDates) {
+              $q->whereRaw('DAYOFWEEK(check_in_time) IN (1,7)'); // Sunday=1, Saturday=7
+              if ($recentFullHolidayDates) {
+                  $q->orWhereIn(\Illuminate\Support\Facades\DB::raw('DATE(check_in_time)'), $recentFullHolidayDates);
+              }
+          });
+      $missPunchQuery = Attendance::query()->with('user.department')
+          ->whereNotNull('attachment')
+          ->whereNotNull('check_in_time')->whereNull('check_out_time')
+          ->where('check_in_time', '>=', now()->subDays(60));
 
       if ($isManager) {
           $managedSubordinateIds = User::whereIn('reporting_to_id', $user->managerIdentityIds())->notTerminated()->pluck('id')->toArray();
           $scopedUserIds = array_merge($managedSubordinateIds, [$user->id]);
           $leaveQuery->whereIn('user_id', $scopedUserIds);
           $odQuery->whereIn('user_id', $scopedUserIds);
+          $offDayQuery->whereIn('user_id', $scopedUserIds);
+          $missPunchQuery->whereIn('user_id', $scopedUserIds);
       }
 
       // "Delegate Access" tab: only the teams of vacant-position accounts
@@ -135,6 +167,8 @@ class LeaveController extends Controller
           $delegatedTeamIds = empty($delegatedAccountIds) ? [-1] : User::whereIn('reporting_to_id', $delegatedAccountIds)->notTerminated()->pluck('id')->toArray();
           $leaveQuery->whereIn('user_id', $delegatedTeamIds ?: [-1]);
           $odQuery->whereIn('user_id', $delegatedTeamIds ?: [-1]);
+          $offDayQuery->whereIn('user_id', $delegatedTeamIds ?: [-1]);
+          $missPunchQuery->whereIn('user_id', $delegatedTeamIds ?: [-1]);
       }
 
       if ($isAccounts) {
@@ -147,15 +181,27 @@ class LeaveController extends Controller
       if ($request->filled('employeeFilter')) {
         $leaveQuery->where('user_id', $request->employeeFilter);
         $odQuery->where('user_id', $request->employeeFilter);
+        $offDayQuery->where('user_id', $request->employeeFilter);
+        $missPunchQuery->where('user_id', $request->employeeFilter);
       }
-      if ($request->input('leaveTypeFilter') === 'outdoor') {
+      $typeFilterVal = $request->input('leaveTypeFilter');
+      if ($typeFilterVal === 'outdoor') {
         // "Outdoor Duty" in the type filter: outdoor duty requests only.
         $leaveQuery->whereRaw('1 = 0');
+      } elseif (in_array($typeFilterVal, ['offday_approval', 'miss_punch'], true)) {
+        // Off-Day Approval / Miss-Punch Correction: neither Leave nor
+        // Outdoor Duty - these come from the Attendance queries below.
+        $leaveQuery->whereRaw('1 = 0');
+        $odQuery->whereRaw('1 = 0');
       } elseif ($request->filled('leaveTypeFilter')) {
         $leaveQuery->where('leave_type_id', $request->leaveTypeFilter);
         // Outdoor duties have no leave type, so we return empty if a specific leave type is selected
-        $odQuery->whereRaw('1 = 0'); 
+        $odQuery->whereRaw('1 = 0');
       }
+      // A real leave type or "outdoor" selected: the two attendance-derived
+      // types below are excluded the same way Outdoor Duty is excluded above.
+      $includeOffDay = !$request->filled('leaveTypeFilter') || $typeFilterVal === 'offday_approval';
+      $includeMissPunch = !$request->filled('leaveTypeFilter') || $typeFilterVal === 'miss_punch';
       if ($request->filled('dateFilter')) {
         $leaveQuery->whereDate('created_at', $request->dateFilter);
         $odQuery->whereDate('date', $request->dateFilter);
@@ -288,7 +334,86 @@ class LeaveController extends Controller
           ];
       });
 
-      $merged = $leaves->concat($ods)->sortByDesc('sort_date')->values();
+      // Off-Day Approval: a Sunday/Holiday/OFF-Saturday punch that worked
+      // long enough to earn the bonus comp-off, still awaiting admin/HR/
+      // accounts's approval (AttendanceDayStatus::resolve()'s offDayProofPending).
+      $offDays = collect();
+      if ($includeOffDay) {
+          foreach ($offDayQuery->get() as $att) {
+              if (!$att->user) continue;
+              $date = $att->check_in_time->copy();
+              $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle($att->user, $date->toDateString());
+              $r = \App\Services\AttendanceDayStatus::resolve($att->user, $date, $att, null, $holiday);
+              if (empty($r['offDayProofPending'])) continue;
+
+              $dept = $att->user->department->name ?? 'N/A';
+              $offDays->push([
+                  'unified_id' => 'offday_' . $att->id,
+                  'id' => $att->id,
+                  'item_type' => 'offday',
+                  'created_at' => $att->updated_at,
+                  'user_id' => $att->user_id,
+                  'user_name' => $att->user->getFullName(),
+                  'user_code' => $att->user->code,
+                  'user_profile_image' => $att->user->profile_picture ? asset('storage/' . \Constants::BaseFolderEmployeeProfileWithSlash . $att->user->profile_picture) : null,
+                  'user_initial' => $att->user->getInitials(),
+                  'department' => $dept,
+                  'request_type' => 'Off-Day Approval',
+                  'dates' => $date->format('d M, Y'),
+                  'duration' => '1 Day',
+                  'days' => 1,
+                  'reason' => ($r['isSunday'] || $r['isOffSaturday'] ? 'Sunday/OFF-day' : 'Holiday') . ' worked - bonus comp-off ' . (empty($att->attachment) ? 'awaiting employee proof' : 'awaiting approval'),
+                  'status' => 'pending',
+                  'is_lwp' => false,
+                  'lwp_days' => 0,
+                  'approved_by_name' => 'N/A',
+                  'approved_at_formatted' => null,
+                  'attachment' => $att->attachment ? asset('storage/' . $att->attachment) : null,
+                  'sort_date' => $att->updated_at->timestamp,
+              ]);
+          }
+      }
+
+      // Miss-Punch Correction: employee has explained + optionally attached
+      // proof for a missed punch-out, still awaiting correction.
+      $missPunches = collect();
+      if ($includeMissPunch) {
+          foreach ($missPunchQuery->get() as $att) {
+              if (!$att->user) continue;
+              $date = $att->check_in_time->copy();
+              $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle($att->user, $date->toDateString());
+              $r = \App\Services\AttendanceDayStatus::resolve($att->user, $date, $att, null, $holiday);
+              if ($r['code'] !== 'miss-punch') continue;
+
+              $dept = $att->user->department->name ?? 'N/A';
+              $missPunches->push([
+                  'unified_id' => 'misspunch_' . $att->id,
+                  'id' => $att->id,
+                  'item_type' => 'misspunch',
+                  'created_at' => $att->updated_at,
+                  'user_id' => $att->user_id,
+                  'user_name' => $att->user->getFullName(),
+                  'user_code' => $att->user->code,
+                  'user_profile_image' => $att->user->profile_picture ? asset('storage/' . \Constants::BaseFolderEmployeeProfileWithSlash . $att->user->profile_picture) : null,
+                  'user_initial' => $att->user->getInitials(),
+                  'department' => $dept,
+                  'request_type' => 'Miss-Punch Correction',
+                  'dates' => $date->format('d M, Y'),
+                  'duration' => '1 Day',
+                  'days' => 1,
+                  'reason' => e((string) $att->admin_reason) ?: 'N/A',
+                  'status' => 'pending',
+                  'is_lwp' => false,
+                  'lwp_days' => 0,
+                  'approved_by_name' => 'N/A',
+                  'approved_at_formatted' => null,
+                  'attachment' => $att->attachment ? asset('storage/' . $att->attachment) : null,
+                  'sort_date' => $att->updated_at->timestamp,
+              ]);
+          }
+      }
+
+      $merged = $leaves->concat($ods)->concat($offDays)->concat($missPunches)->sortByDesc('sort_date')->values();
 
       // request_type embeds real <span class="badge"> HTML built server-side
       // (type name + PAID/UNPAID/BACK DATED markers) -- without this, Yajra's
@@ -942,6 +1067,106 @@ class LeaveController extends Controller
       }
     } catch (Exception $e) {
       Log::error('OutdoorDuty attendance mark error: ' . $e->getMessage());
+    }
+  }
+
+  // ── Off-Day Approval (lives inside the Leave page) ─────────────────────────
+
+  /**
+   * Approve or reject the BONUS comp-off credit for an off-day (Sunday/
+   * Holiday/OFF-Saturday) working day an employee already has attendance
+   * for. Approving just stamps approved_by_id/approved_at - the exact same
+   * effect AttendanceController::updateAjax already has when a privileged
+   * user saves a row with an attachment present. Attendance-editing stays
+   * admin/HR/accounts only - unlike Leave/Outdoor Duty, a manager cannot act
+   * here even though they can see these rows on this page.
+   */
+  public function offDayActionAjax(Request $request)
+  {
+    $user = auth()->user();
+    if (!$user->hasRole(['admin', 'hr', 'accounts'])) {
+      return response()->json(['status' => 'error', 'message' => 'Unauthorized.'], 403);
+    }
+
+    $validated = $request->validate([
+      'id'     => 'required|exists:attendances,id',
+      'status' => 'required|in:approved,rejected',
+    ]);
+
+    try {
+      $att = Attendance::findOrFail($validated['id']);
+
+      if ($validated['status'] === 'approved') {
+        if (empty($att->attachment)) {
+          return response()->json(['status' => 'error', 'message' => 'No proof attached yet - cannot approve.']);
+        }
+        $att->approved_by_id = $user->id;
+        $att->approved_at = now();
+        $att->save();
+        return response()->json(['status' => 'success', 'message' => 'Off-day bonus credit approved.']);
+      }
+
+      // Rejected: clear the attachment/approval so the employee can resubmit.
+      $att->attachment = null;
+      $att->approved_by_id = null;
+      $att->approved_at = null;
+      $att->save();
+      return response()->json(['status' => 'success', 'message' => 'Rejected - employee can resubmit proof.']);
+    } catch (Exception $e) {
+      Log::error('Off-Day approval action error: ' . $e->getMessage());
+      return response()->json(['status' => 'error', 'message' => 'Something went wrong. Please try again.']);
+    }
+  }
+
+  // ── Miss-Punch Correction (lives inside the Leave page) ─────────────────────
+
+  /**
+   * Approve (actually correct) or reject an employee-submitted explanation
+   * for a missed punch-out. Approving is the one place this flow performs
+   * the real correction (check_out_time + status), since nothing else does
+   * that for a row reached from this page - it prefers the employee's own
+   * claimed time (parsed back out of the admin_reason note
+   * submitMissPunchProof() wrote) over the request's own, over an 18:00
+   * fallback. Same admin/HR/accounts-only boundary as Off-Day Approval.
+   */
+  public function missPunchActionAjax(Request $request)
+  {
+    $user = auth()->user();
+    if (!$user->hasRole(['admin', 'hr', 'accounts'])) {
+      return response()->json(['status' => 'error', 'message' => 'Unauthorized.'], 403);
+    }
+
+    $validated = $request->validate([
+      'id'             => 'required|exists:attendances,id',
+      'status'         => 'required|in:approved,rejected',
+      'check_out_time' => 'nullable|date_format:H:i',
+    ]);
+
+    try {
+      $att = Attendance::findOrFail($validated['id']);
+
+      if ($validated['status'] === 'approved') {
+        $checkOutTime = $validated['check_out_time'] ?? null;
+        if (!$checkOutTime && preg_match('/claims check-out at (\d{2}:\d{2})/', (string) $att->admin_reason, $m)) {
+          $checkOutTime = $m[1];
+        }
+        $checkOutTime = $checkOutTime ?: '18:00';
+
+        $att->check_out_time = \Carbon\Carbon::parse($att->check_in_time->format('Y-m-d') . ' ' . $checkOutTime);
+        $att->status = Attendance::STATUS_PRESENT;
+        $att->approved_by_id = $user->id;
+        $att->approved_at = now();
+        $att->save();
+        return response()->json(['status' => 'success', 'message' => 'Miss-punch corrected and marked Present.']);
+      }
+
+      // Rejected: clear the submission so the employee can resubmit.
+      $att->attachment = null;
+      $att->save();
+      return response()->json(['status' => 'success', 'message' => 'Rejected - employee can resubmit.']);
+    } catch (Exception $e) {
+      Log::error('Miss-Punch correction action error: ' . $e->getMessage());
+      return response()->json(['status' => 'error', 'message' => 'Something went wrong. Please try again.']);
     }
   }
 }

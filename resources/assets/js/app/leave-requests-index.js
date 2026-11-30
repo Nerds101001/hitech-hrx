@@ -230,7 +230,9 @@ $(function () {
             // Medium icons for Hitech feel
             actionsHtml += `<button class="btn btn-icon btn-hitech leave-request-details shadow-sm" data-id="${full['unified_id']}" data-bs-toggle="modal" data-bs-target="#modalLeaveRequestDetails" title="Review Request"><i class="bx bx-show fs-5"></i></button>`;
 
-            if (full['status'] === 'pending' && !window.isAccountsRole) {
+            var isAttendanceType = full['item_type'] === 'offday' || full['item_type'] === 'misspunch';
+            var canAct = isAttendanceType ? !!window.canActOnAttendanceApprovals : !window.isAccountsRole;
+            if (full['status'] === 'pending' && canAct) {
               actionsHtml += `<button class="btn btn-icon btn-hitech-success quick-leave-approve shadow-sm" data-id="${full['unified_id']}" title="Approve"><i class="bx bx-check fs-5"></i></button>`;
               actionsHtml += `<button class="btn btn-icon btn-hitech-danger quick-leave-reject shadow-sm" data-id="${full['unified_id']}" title="Reject"><i class="bx bx-x fs-5"></i></button>`;
             }
@@ -442,6 +444,20 @@ $(function () {
     var type = parts.length > 1 ? parts[0] : 'leave';
     var id = parts.length > 1 ? parts[1] : unifiedId;
 
+    if (type === 'offday' || type === 'misspunch') {
+        // No dedicated detail modal yet for these two - the table's own
+        // Reason column and Attachment preview already carry what there is
+        // to review, so just surface that in a toast instead of guessing
+        // wrong data into the Leave details modal.
+        var row = dtLeaveRequests.rows().data().toArray().find(r => r['unified_id'] === unifiedId);
+        Swal.fire({
+            title: row ? row['request_type'] : 'Details',
+            html: row ? (row['reason'] + (row['attachment'] ? `<br><br><a href="${row['attachment']}" target="_blank">View attached proof</a>` : '')) : 'No details available.',
+            icon: 'info'
+        });
+        return;
+    }
+
     if (type === 'outdoor') {
         // Trigger outdoor duty modal logic defined in index.blade.php
         $.get(`${baseUrl}leaveRequests/outdoorDuty/getByIdAjax/${id}`, function (d) {
@@ -587,7 +603,10 @@ $(function () {
     var parts = unifiedId.toString().split('_');
     var type = parts.length > 1 ? parts[0] : 'leave';
     var id = parts.length > 1 ? parts[1] : unifiedId;
-    var actionUrl = type === 'outdoor' ? `${baseUrl}leaveRequests/outdoorDuty/actionAjax` : `${baseUrl}leaveRequests/actionAjax`;
+    var actionUrl = `${baseUrl}leaveRequests/actionAjax`;
+    if (type === 'outdoor') actionUrl = `${baseUrl}leaveRequests/outdoorDuty/actionAjax`;
+    else if (type === 'offday') actionUrl = `${baseUrl}leaveRequests/offDay/actionAjax`;
+    else if (type === 'misspunch') actionUrl = `${baseUrl}leaveRequests/missPunch/actionAjax`;
 
     $.ajax({
       url: actionUrl,

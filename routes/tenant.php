@@ -562,6 +562,10 @@ Route::middleware([
       Route::post('outdoorDuty/storeAjax', [LeaveController::class, 'outdoorDutyStoreAjax'])->name('outdoorDuty.storeAjax');
       Route::post('outdoorDuty/actionAjax', [LeaveController::class, 'outdoorDutyActionAjax'])->name('outdoorDuty.actionAjax');
       Route::get('outdoorDuty/getByIdAjax/{id}', [LeaveController::class, 'outdoorDutyGetByIdAjax'])->name('outdoorDuty.getByIdAjax');
+      // Off-Day Approval / Miss-Punch Correction (inside leave page) - both
+      // act on Attendance, so admin/HR/accounts only (enforced in the controller).
+      Route::post('offDay/actionAjax', [LeaveController::class, 'offDayActionAjax'])->name('offDay.actionAjax');
+      Route::post('missPunch/actionAjax', [LeaveController::class, 'missPunchActionAjax'])->name('missPunch.actionAjax');
     });
 
     }); // close Operations & Requests role:admin|hr|accounts|manager gate

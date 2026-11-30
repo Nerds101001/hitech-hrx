@@ -36,6 +36,10 @@
   <script src="https://cdn.jsdelivr.net/gh/mcstudios/glightbox/dist/js/glightbox.min.js"></script>
   <script>
     window.isAccountsRole = {{ auth()->user()->hasRole('accounts') ? 'true' : 'false' }};
+    // Off-Day Approval / Miss-Punch Correction act on attendance, which only
+    // admin/HR/accounts can edit (a manager can see these rows but not act
+    // on them - same boundary AttendanceController enforces server-side).
+    window.canActOnAttendanceApprovals = {{ auth()->user()->hasRole(['admin', 'hr', 'accounts']) ? 'true' : 'false' }};
   </script>
   <script>
     document.addEventListener('DOMContentLoaded', function () {
@@ -340,6 +344,8 @@
                   <option value="{{ $leaveType->id }}">{{ $leaveType->name }}{{ (($leaveType->status->value ?? $leaveType->status) !== 'active' || $leaveType->deleted_at) ? ' (old)' : '' }}</option>
                 @endforeach
                 <option value="outdoor">Outdoor Duty</option>
+                <option value="offday_approval">Off-Day Approval</option>
+                <option value="miss_punch">Miss-Punch Correction</option>
               </select>
             </div>
 
