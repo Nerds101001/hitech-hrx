@@ -1247,6 +1247,7 @@ class UserDashboardController extends Controller
             $isPaid = $r['isPaid'];
 
             if ($attendance) {
+                $dayData['id'] = $attendance->id;
                 $dayData['in'] = $attendance->check_in_time->format('h:i A');
                 $dayData['out'] = $attendance->check_out_time ? $attendance->check_out_time->format('h:i A') : '--:--';
 
@@ -1399,6 +1400,49 @@ class UserDashboardController extends Controller
             'year' => $year,
             'month' => $month
         ]);
+    }
+
+    /**
+     * Employee self-service: attach proof for a Sunday/Holiday/OFF-Saturday
+     * day they worked, so it can be reviewed. This only ever SUBMITS - it
+     * never approves. Attendance::booted() still withholds the comp-off
+     * credit until admin/HR/accounts approves it (approved_at), same as the
+     * admin-side edit screen requires for any other day. Restricted to the
+     * employee's own row, and only while that row is actually sp_pending/
+     * hp_pending - an employee cannot attach proof to an arbitrary day or
+     * overwrite one admin/HR/accounts has already approved.
+     */
+    public function submitOffDayProof(Request $request, $id)
+    {
+        $attendance = \App\Models\Attendance::where('id', $id)->where('user_id', auth()->id())->first();
+        if (!$attendance) {
+            return response()->json(['success' => false, 'message' => 'Attendance record not found.'], 404);
+        }
+        if (!$attendance->check_in_time) {
+            return response()->json(['success' => false, 'message' => 'This record has no punch to attach proof to.'], 422);
+        }
+
+        $date = $attendance->check_in_time->copy();
+        $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle(auth()->user(), $date->toDateString());
+        $r = \App\Services\AttendanceDayStatus::resolve(auth()->user(), $date, $attendance, null, $holiday);
+        if (!in_array($r['code'], ['sp_pending', 'hp_pending'], true)) {
+            return response()->json(['success' => false, 'message' => 'This day is not awaiting off-day approval.'], 422);
+        }
+
+        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+            'attachment' => 'required|file|mimes:jpg,jpeg,png,pdf|max:5120',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'message' => $validator->errors()->first()], 422);
+        }
+
+        $attendance->attachment = $request->file('attachment')->store('attendance/attachments', 'public');
+        // A re-submission (e.g. after a rejection) must wait on approval again.
+        $attendance->approved_by_id = null;
+        $attendance->approved_at = null;
+        $attendance->save();
+
+        return response()->json(['success' => true, 'message' => 'Submitted. HR/Admin/Accounts will review it shortly.']);
     }
 
     /**

@@ -101,6 +101,7 @@ Route::middleware([
   // Attendance
   Route::get('/attendance', [UserDashboardController::class, 'attendanceIndex'])->name('attendance.index');
   Route::get('/attendance/registry', [UserDashboardController::class, 'attendanceRegistryAjax'])->name('attendance.registry');
+  Route::post('/attendance/{id}/submit-offday-proof', [UserDashboardController::class, 'submitOffDayProof'])->name('attendance.submitOffDayProof');
 
   // SOS
   Route::get('/sos', [UserDashboardController::class, 'sosIndex'])->name('sos.index');

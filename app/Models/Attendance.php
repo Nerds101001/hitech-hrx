@@ -224,14 +224,17 @@ class Attendance extends Model implements AuditableContract
           $priorAmount = self::offDayCreditStanding($user->id, $compOffType->id, $checkIn);
 
           // Added 2026-11-30: off-day working now also needs the approval
-          // attachment (the same column the "mark as Present" edit already
-          // requires) before it can EARN credit - hours alone are no longer
-          // enough. This only ever holds a credit back, never claws one
-          // back: if an unrelated resave (e.g. CCare's register rewrite)
-          // lands on this row with no attachment, whatever already stands
-          // is left alone rather than reversed for a reason that has
-          // nothing to do with the attachment.
-          if (empty($attendance->attachment) && $newAmount > $priorAmount) {
+          // attachment to be both present AND APPROVED (the attendances
+          // table's existing approved_at column) before it can EARN credit -
+          // hours alone are no longer enough, and an employee attaching
+          // their own proof is not enough either; it needs admin/HR/accounts
+          // to approve it (see AttendanceController::updateAjax, which
+          // auto-approves whatever a privileged user attaches themselves).
+          // This only ever holds a credit back, never claws one back: if an
+          // unrelated resave (e.g. CCare's register rewrite) lands on this
+          // row unapproved, whatever already stands is left alone rather
+          // than reversed for a reason that has nothing to do with approval.
+          if ((empty($attendance->attachment) || empty($attendance->approved_at)) && $newAmount > $priorAmount) {
               $newAmount = $priorAmount;
               $newLabel = $priorAmount >= 1.0 ? 'Full' : ($priorAmount >= 0.5 ? 'Half' : null);
           }

@@ -189,6 +189,7 @@
                                     elseif ($ds === 'work_from_home' || $ds === 'wfh') { $bgClass = 'primary'; $label = 'WFH'; }
                                     elseif ($ds === 'holiday') { $bgClass = 'info'; $label = $attendance->holiday_name ?? 'Holiday'; }
                                     elseif ($ds === 'weekly_off') { $bgClass = 'secondary'; $label = 'Weekly Off'; }
+                                    elseif ($ds === 'sp_pending' || $ds === 'hp_pending') { $bgClass = 'offday-pending'; $label = 'Pending Approval'; }
                                     elseif ($ds === 'scheduled') { $bgClass = 'secondary'; $label = 'Scheduled'; }
                                     elseif ($ds === 'today') { $bgClass = 'primary'; $label = 'Today (No Log)'; }
                                     elseif ($ds === 'missing') { $bgClass = 'secondary'; $label = 'Missing'; }
@@ -232,6 +233,30 @@
 </div> {{-- tab-content --}}
 </div> {{-- hitech-card --}}
 </div> {{-- container-xxl --}}
+
+{{-- Submit proof for a Sunday/Holiday/OFF-Saturday day pending off-day approval. --}}
+<div class="modal fade" id="offDayProofModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="offDayProofForm">
+                <div class="modal-header">
+                    <h5 class="modal-title">Attach Approval Proof</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-3" id="offDayProofDayLabel"></p>
+                    <p class="text-muted small">Upload the leave/manager approval for working this day (JPG, PNG or PDF, max 5MB). HR/Admin/Accounts will review it before it counts towards your attendance.</p>
+                    <input type="file" class="form-control" id="offDayProofFile" accept=".jpg,.jpeg,.png,.pdf" required>
+                    <div class="invalid-feedback" id="offDayProofError"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-teal" id="offDayProofSubmitBtn">Submit for Approval</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 
 @endsection
 
@@ -323,6 +348,16 @@
                     dayContent = `<div class="text-center py-2 animate__animated animate__pulse animate__infinite"><span class="badge bg-label-teal">Clock In Now</span></div>`;
                 }
 
+                const isOffDayPending = (day.status === 'SP (Pending Approval)' || day.status === 'HP (Pending Approval)');
+                if (isOffDayPending && day.id) {
+                    dayCell.classList.add('offday-pending-clickable');
+                    dayCell.style.cursor = 'pointer';
+                    dayCell.dataset.attendanceId = day.id;
+                    dayCell.dataset.dayLabel = `${day.day} ${monthTitle.textContent}`;
+                    dayCell.title = 'Click to attach approval proof';
+                    dayContent += `<div class="text-center mt-1"><span class="badge bg-label-offday-pending" style="font-size:0.6rem;"><i class="bx bx-paperclip"></i> Attach proof</span></div>`;
+                }
+
                 dayCell.innerHTML = `
                     <div class="day-top">
                         <span class="day-number">${day.day}</span>
@@ -394,6 +429,71 @@
                 calendarControls.classList.add('d-flex');
             }
             fetchCalendarData(currentMonth, currentYear);
+        }
+
+        // --- Off-day pending approval: attach proof ---
+        const offDayModalEl = document.getElementById('offDayProofModal');
+        const offDayModal = offDayModalEl ? new bootstrap.Modal(offDayModalEl) : null;
+        const offDayForm = document.getElementById('offDayProofForm');
+        const offDayFile = document.getElementById('offDayProofFile');
+        const offDayError = document.getElementById('offDayProofError');
+        const offDaySubmitBtn = document.getElementById('offDayProofSubmitBtn');
+        let offDayAttendanceId = null;
+
+        if (calendarGrid) {
+            calendarGrid.addEventListener('click', function (e) {
+                const cell = e.target.closest('.offday-pending-clickable');
+                if (!cell) return;
+                offDayAttendanceId = cell.dataset.attendanceId;
+                document.getElementById('offDayProofDayLabel').textContent = cell.dataset.dayLabel || '';
+                offDayFile.value = '';
+                offDayFile.classList.remove('is-invalid');
+                offDayError.textContent = '';
+                if (offDayModal) offDayModal.show();
+            });
+        }
+
+        if (offDayForm) {
+            offDayForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                if (!offDayAttendanceId) return;
+                if (!offDayFile.files.length) {
+                    offDayFile.classList.add('is-invalid');
+                    offDayError.textContent = 'Please choose a file.';
+                    return;
+                }
+                const fd = new FormData();
+                fd.append('attachment', offDayFile.files[0]);
+                offDaySubmitBtn.disabled = true;
+                offDaySubmitBtn.textContent = 'Submitting...';
+                fetch(`{{ url('/user/attendance') }}/${offDayAttendanceId}/submit-offday-proof`, {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    credentials: 'same-origin',
+                    body: fd,
+                })
+                .then(r => r.json().then(data => ({ ok: r.ok, data })))
+                .then(({ ok, data }) => {
+                    if (ok && data.success) {
+                        if (offDayModal) offDayModal.hide();
+                        fetchCalendarData(currentMonth, currentYear);
+                    } else {
+                        offDayFile.classList.add('is-invalid');
+                        offDayError.textContent = data.message || 'Could not submit. Please try again.';
+                    }
+                })
+                .catch(function () {
+                    offDayFile.classList.add('is-invalid');
+                    offDayError.textContent = 'Network error. Please try again.';
+                })
+                .finally(function () {
+                    offDaySubmitBtn.disabled = false;
+                    offDaySubmitBtn.textContent = 'Submit for Approval';
+                });
+            });
         }
     });
 </script>

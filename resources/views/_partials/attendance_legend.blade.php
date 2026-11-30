@@ -11,6 +11,7 @@
     .bg-miss-punch { background-color: #e84393 !important; }
     .bg-wfh { background-color: #576574 !important; }
     .bg-offday-pending { background-color: #e1b12c !important; }
+    .bg-label-offday-pending { background-color: rgba(225, 177, 44, .18) !important; color: #916e0a !important; }
     .bg-label-miss-punch { background-color: rgba(232, 67, 147, .16) !important; color: #e84393 !important; }
 
     .attendance-legend { font-size: 0.7rem; row-gap: 6px !important; }

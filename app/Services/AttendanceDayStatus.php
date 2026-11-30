@@ -321,12 +321,16 @@ class AttendanceDayStatus
         ];
 
         // An off-day punch that clears the half-day bar or better earns a
-        // comp-off, but only once HR/admin has attached the approval proof
-        // (same attachment column the "mark as Present" edit already
-        // requires) - until then the punch is visible but held as
-        // sp_pending/hp_pending: not counted present, not counted absent,
-        // and Attendance::booted() withholds the balance credit to match.
-        $hasOffDayAttachment = $attendance && !empty($attendance->attachment);
+        // comp-off, but only once the proof is BOTH attached AND approved
+        // (the attendances table's existing approved_at/approved_by_id
+        // columns - declared since the base migration, otherwise unused by
+        // attendance's own workflow). The employee (or admin/HR/accounts)
+        // can attach it, but it stays sp_pending/hp_pending - not counted
+        // present, not counted absent - until admin/HR/accounts approves
+        // it. A privileged user's own edit auto-approves what they attach
+        // (see AttendanceController::updateAjax), so this only ever waits
+        // on a second person when the EMPLOYEE submitted it themselves.
+        $hasOffDayAttachment = $attendance && !empty($attendance->attachment) && !empty($attendance->approved_at);
 
         if ($attendance) {
             if ($isSunday || $isOffSaturday) {
