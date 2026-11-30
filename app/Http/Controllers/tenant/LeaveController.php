@@ -892,13 +892,24 @@ class LeaveController extends Controller
         $status   = strtolower((string) $existing->status);
         $onLeave  = $existing->leave_request_id || in_array($status, ['leave', 'paid_leave', 'unpaid_leave', 'on_leave', 'half-day'], true);
         $realIn   = $existing->check_in_time && $existing->check_in_time->format('H:i') !== '00:00';
+        $hasFullPunch = $realIn && $existing->check_out_time;
+        // A brief, incidental office punch (e.g. 43 minutes) used to count as
+        // "a real working day" just because both times were set, so it kept
+        // admin_reason empty and AttendanceDayStatus::resolve() scored those
+        // 43 minutes on its own merits - Absent. Below CREDIT_MINUTES isn't
+        // enough of a day to stand on its own; the approved duty needs to
+        // explain it too (Mahender Singh, 26 Nov 2026: 17:16-17:59 resolved
+        // Absent despite an approved, same-day Outdoor Duty).
+        $substantialWork = $hasFullPunch
+            && \App\Services\AttendanceDayStatus::workedMinutes($existing->check_in_time, $existing->check_out_time) >= \App\Services\AttendanceDayStatus::CREDIT_MINUTES;
         $link     = ['is_outdoor_duty' => true, 'outdoor_duty_id' => $duty->id];
 
-        if (!$onLeave && ($status === 'absent' || !$realIn || !$existing->check_out_time)) {
-          // Marked absent, or a missed punch: the approved duty explains the
-          // day. A real check-in is kept; only what is missing is filled.
+        if (!$onLeave && ($status === 'absent' || !$hasFullPunch || !$substantialWork)) {
+          // Marked absent, a missed punch, or too short to stand on its own:
+          // the approved duty explains the day. A real, substantial check-in
+          // is kept; only what is missing (or insubstantial) is filled.
           $existing->update($link + [
-            'check_in_time'  => ($realIn && $status !== 'absent') ? $existing->check_in_time : $date->copy()->setTime(9, 0, 0),
+            'check_in_time'  => ($substantialWork && $status !== 'absent') ? $existing->check_in_time : $date->copy()->setTime(9, 0, 0),
             'check_out_time' => $date->copy()->setTime(18, 0, 0),
             'status'         => Attendance::STATUS_PRESENT,
             'approved_by_id' => $duty->approved_by_id,
@@ -906,7 +917,7 @@ class LeaveController extends Controller
             'admin_reason'   => 'Outdoor Duty',
           ]);
         } else {
-          // A real working day or a leave: keep it as it is, just tie the duty to it.
+          // A real, substantial working day or a leave: keep it as it is, just tie the duty to it.
           $existing->updateQuietly($link);
         }
 
