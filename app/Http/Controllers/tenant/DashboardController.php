@@ -423,6 +423,41 @@ class DashboardController extends Controller
               ]);
           }
 
+          // Miss-Punch Correction: an employee has submitted an explanation
+          // (and optionally proof) for a missed punch-out via
+          // UserDashboardController::submitMissPunchProof() - the day still
+          // reads 'miss-punch' (counted absent) until admin/HR/accounts
+          // actually corrects it via the attendance edit screen, so this
+          // only surfaces rows where that submission has happened and is
+          // still waiting on a reviewer.
+          $missPunchCandidates = Attendance::whereNotNull('attachment')
+              ->whereNotNull('check_in_time')
+              ->whereNull('check_out_time')
+              ->where('check_in_time', '>=', now()->subDays(60))
+              ->with('user.department')
+              ->get();
+
+          foreach ($missPunchCandidates as $att) {
+              if (!$att->user) continue;
+              $date = $att->check_in_time->copy();
+              $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle($att->user, $date->toDateString());
+              $r = \App\Services\AttendanceDayStatus::resolve($att->user, $date, $att, null, $holiday);
+              if ($r['code'] !== 'miss-punch') continue;
+
+              $list->push([
+                  'type'       => 'Miss-Punch Correction',
+                  'user'       => $att->user->name ?? 'N/A',
+                  'emp_id'     => $att->user->code ?? 'N/A',
+                  'department' => $att->user->department?->name ?? 'HR',
+                  'avatar'     => $att->user->getProfilePicture(),
+                  'date'       => $date->format('M d'),
+                  'raw_date'   => $date,
+                  'time_ago'   => $date->diffForHumans(),
+                  'details'    => 'Missed punch-out - employee explanation submitted, awaiting review',
+                  'id'         => $att->id,
+              ]);
+          }
+
           return $list->sortByDesc('raw_date');
       });
 
@@ -439,6 +474,7 @@ class DashboardController extends Controller
           'Document' => url('/documentmanagement'),
           'Loan'     => url('/loan'),
           'Off-Day Approval' => url('/attendance'),
+          'Miss-Punch Correction' => url('/attendance'),
       ];
       $dominantApprovalType = $pendingApprovals->countBy('type')->sortDesc()->keys()->first();
       $pendingApprovalsUrl = $approvalTypeUrls[$dominantApprovalType] ?? $approvalTypeUrls['Leave'];

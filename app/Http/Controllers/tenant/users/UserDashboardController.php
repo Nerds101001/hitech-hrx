@@ -1432,6 +1432,59 @@ class UserDashboardController extends Controller
     }
 
     /**
+     * Employee self-service: explain and attach proof for a missed punch-out,
+     * for admin/HR/accounts to review - same "submit, never auto-apply"
+     * shape as submitOffDayProof() above. This deliberately does NOT touch
+     * check_in_time/check_out_time/status: changing the actual punch data is
+     * still exclusively admin/HR/accounts's job via the existing Attendance
+     * edit screen (AttendanceController::updateAjax, which already requires
+     * an attachment + reason before marking a day Present) - this endpoint
+     * only pre-fills that screen's attachment/admin_reason so the reviewer
+     * doesn't start from a blank row. The day keeps showing as Miss Punch
+     * (counted absent) until a privileged user actually corrects it there.
+     */
+    public function submitMissPunchProof(Request $request, $id)
+    {
+        $attendance = \App\Models\Attendance::where('id', $id)->where('user_id', auth()->id())->first();
+        if (!$attendance) {
+            return response()->json(['success' => false, 'message' => 'Attendance record not found.'], 404);
+        }
+        if (!$attendance->check_in_time) {
+            return response()->json(['success' => false, 'message' => 'This record has no punch to correct.'], 422);
+        }
+
+        $date = $attendance->check_in_time->copy();
+        $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle(auth()->user(), $date->toDateString());
+        $r = \App\Services\AttendanceDayStatus::resolve(auth()->user(), $date, $attendance, null, $holiday);
+        if ($r['code'] !== 'miss-punch') {
+            return response()->json(['success' => false, 'message' => 'This day is not a miss-punch awaiting correction.'], 422);
+        }
+
+        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+            'reason' => 'required|string|max:1000',
+            'claimed_check_out_time' => 'nullable|date_format:H:i',
+            'attachment' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:5120',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'message' => $validator->errors()->first()], 422);
+        }
+
+        $note = 'Employee-submitted correction: ' . $request->input('reason');
+        if ($request->filled('claimed_check_out_time')) {
+            $note .= ' (claims check-out at ' . $request->input('claimed_check_out_time') . ')';
+        }
+        $existingReason = trim((string) $attendance->admin_reason);
+        $attendance->admin_reason = $existingReason ? $existingReason . ' | ' . $note : $note;
+
+        if ($request->hasFile('attachment')) {
+            $attendance->attachment = $request->file('attachment')->store('attendance/attachments', 'public');
+        }
+        $attendance->save();
+
+        return response()->json(['success' => true, 'message' => 'Submitted. HR/Admin/Accounts will review and correct it shortly.']);
+    }
+
+    /**
      * Assemble every personal widget on the employee dashboard.
      *
      * The blade has always rendered these; the controller never supplied them,

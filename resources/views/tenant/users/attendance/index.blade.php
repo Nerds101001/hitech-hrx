@@ -262,6 +262,41 @@
     </div>
 </div>
 
+{{-- Explain and attach proof for a missed punch-out. --}}
+<div class="modal fade" id="missPunchModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="missPunchForm">
+                <div class="modal-header">
+                    <h5 class="modal-title">Submit Punch-Out Correction</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-3" id="missPunchDayLabel"></p>
+                    <p class="text-muted small">This day is still counted Absent until admin/HR/accounts corrects it - this only submits your explanation for them to review; it does not fix the punch itself.</p>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">What time did you actually leave?</label>
+                        <input type="time" class="form-control" id="missPunchClaimedTime">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Reason <span class="text-danger">*</span></label>
+                        <textarea class="form-control" id="missPunchReason" rows="3" required></textarea>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label small fw-bold">Proof (optional)</label>
+                        <input type="file" class="form-control" id="missPunchFile" accept=".jpg,.jpeg,.png,.pdf">
+                    </div>
+                    <div class="invalid-feedback" id="missPunchError"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-teal" id="missPunchSubmitBtn">Submit for Review</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @section('page-script')
@@ -361,6 +396,18 @@
                     dayCell.dataset.dayLabel = `${day.day} ${monthTitle.textContent}`;
                     dayCell.title = 'Click to attach approval proof';
                     dayContent += `<div class="text-center mt-1"><span class="badge bg-label-offday-pending" style="font-size:0.6rem;"><i class="bx bx-paperclip"></i> Attach proof</span></div>`;
+                }
+
+                // A missed punch-out stays counted Absent until admin/HR/accounts
+                // corrects it - this only lets the employee explain + attach proof
+                // for that review, it never fixes the punch itself.
+                if (day.status === 'Miss Punch' && day.id) {
+                    dayCell.classList.add('misspunch-clickable');
+                    dayCell.style.cursor = 'pointer';
+                    dayCell.dataset.attendanceId = day.id;
+                    dayCell.dataset.dayLabel = `${day.day} ${monthTitle.textContent}`;
+                    dayCell.title = 'Click to explain and submit proof for this missed punch-out';
+                    dayContent += `<div class="text-center mt-1"><span class="badge bg-label-miss-punch" style="font-size:0.6rem;"><i class="bx bx-paperclip"></i> Submit correction</span></div>`;
                 }
 
                 dayCell.innerHTML = `
@@ -497,6 +544,77 @@
                 .finally(function () {
                     offDaySubmitBtn.disabled = false;
                     offDaySubmitBtn.textContent = 'Submit for Approval';
+                });
+            });
+        }
+
+        // --- Miss-punch: explain + attach proof for review ---
+        const missPunchModalEl = document.getElementById('missPunchModal');
+        const missPunchModal = missPunchModalEl ? new bootstrap.Modal(missPunchModalEl) : null;
+        const missPunchForm = document.getElementById('missPunchForm');
+        const missPunchReason = document.getElementById('missPunchReason');
+        const missPunchClaimedTime = document.getElementById('missPunchClaimedTime');
+        const missPunchFile = document.getElementById('missPunchFile');
+        const missPunchError = document.getElementById('missPunchError');
+        const missPunchSubmitBtn = document.getElementById('missPunchSubmitBtn');
+        let missPunchAttendanceId = null;
+
+        if (calendarGrid) {
+            calendarGrid.addEventListener('click', function (e) {
+                const cell = e.target.closest('.misspunch-clickable');
+                if (!cell) return;
+                missPunchAttendanceId = cell.dataset.attendanceId;
+                document.getElementById('missPunchDayLabel').textContent = cell.dataset.dayLabel || '';
+                missPunchReason.value = '';
+                missPunchClaimedTime.value = '';
+                missPunchFile.value = '';
+                missPunchReason.classList.remove('is-invalid');
+                missPunchError.textContent = '';
+                if (missPunchModal) missPunchModal.show();
+            });
+        }
+
+        if (missPunchForm) {
+            missPunchForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                if (!missPunchAttendanceId) return;
+                if (!missPunchReason.value.trim()) {
+                    missPunchReason.classList.add('is-invalid');
+                    missPunchError.textContent = 'Please explain what happened.';
+                    return;
+                }
+                const fd = new FormData();
+                fd.append('reason', missPunchReason.value.trim());
+                if (missPunchClaimedTime.value) fd.append('claimed_check_out_time', missPunchClaimedTime.value);
+                if (missPunchFile.files.length) fd.append('attachment', missPunchFile.files[0]);
+                missPunchSubmitBtn.disabled = true;
+                missPunchSubmitBtn.textContent = 'Submitting...';
+                fetch(`{{ url('/user/attendance') }}/${missPunchAttendanceId}/submit-misspunch-proof`, {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    credentials: 'same-origin',
+                    body: fd,
+                })
+                .then(r => r.json().then(data => ({ ok: r.ok, data })))
+                .then(({ ok, data }) => {
+                    if (ok && data.success) {
+                        if (missPunchModal) missPunchModal.hide();
+                        fetchCalendarData(currentMonth, currentYear);
+                    } else {
+                        missPunchReason.classList.add('is-invalid');
+                        missPunchError.textContent = data.message || 'Could not submit. Please try again.';
+                    }
+                })
+                .catch(function () {
+                    missPunchReason.classList.add('is-invalid');
+                    missPunchError.textContent = 'Network error. Please try again.';
+                })
+                .finally(function () {
+                    missPunchSubmitBtn.disabled = false;
+                    missPunchSubmitBtn.textContent = 'Submit for Review';
                 });
             });
         }
