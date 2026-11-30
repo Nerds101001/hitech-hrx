@@ -130,10 +130,13 @@ class LeaveController extends Controller
           ->map(fn ($d) => \Carbon\Carbon::parse($d)->toDateString())
           ->unique()
           ->all();
+      // Only rows with proof actually attached - "awaiting employee proof"
+      // (no attachment yet) has nothing for HR/admin/accounts to act on here;
+      // that nudge stays on the dashboard card instead of cluttering this
+      // approval queue with rows nobody can approve or reject yet.
       $offDayQuery = Attendance::query()->with('user.department')
-          ->where(function ($q) {
-              $q->whereNull('attachment')->orWhereNull('approved_at');
-          })
+          ->whereNotNull('attachment')
+          ->whereNull('approved_at')
           ->whereNotNull('check_in_time')->whereNotNull('check_out_time')
           ->where('check_in_time', '>=', now()->subDays(60))
           ->where(function ($q) use ($recentFullHolidayDates) {
@@ -362,7 +365,7 @@ class LeaveController extends Controller
                   'dates' => $date->format('d M, Y'),
                   'duration' => '1 Day',
                   'days' => 1,
-                  'reason' => ($r['isSunday'] || $r['isOffSaturday'] ? 'Sunday/OFF-day' : 'Holiday') . ' worked - bonus comp-off ' . (empty($att->attachment) ? 'awaiting employee proof' : 'awaiting approval'),
+                  'reason' => ($r['isSunday'] || $r['isOffSaturday'] ? 'Sunday/OFF-day' : 'Holiday') . ' worked - bonus comp-off awaiting approval',
                   'status' => 'pending',
                   'is_lwp' => false,
                   'lwp_days' => 0,

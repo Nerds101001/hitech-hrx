@@ -228,7 +228,11 @@ $(function () {
           render: function (data, type, full, meta) {
             var actionsHtml = '<div class="d-flex align-items-center justify-content-center gap-2">';
             // Medium icons for Hitech feel
-            actionsHtml += `<button class="btn btn-icon btn-hitech leave-request-details shadow-sm" data-id="${full['unified_id']}" data-bs-toggle="modal" data-bs-target="#modalLeaveRequestDetails" title="Review Request"><i class="bx bx-show fs-5"></i></button>`;
+            // Off-Day Approval / Miss-Punch Correction have no detail modal of
+            // their own yet (see the click handler below) - the Leave details
+            // modal shows wrong/empty fields for them, so skip auto-opening it.
+            var isAttendanceRow = full['item_type'] === 'offday' || full['item_type'] === 'misspunch';
+            actionsHtml += `<button class="btn btn-icon btn-hitech leave-request-details shadow-sm" data-id="${full['unified_id']}"${isAttendanceRow ? '' : ' data-bs-toggle="modal" data-bs-target="#modalLeaveRequestDetails"'} title="Review Request"><i class="bx bx-show fs-5"></i></button>`;
 
             var isAttendanceType = full['item_type'] === 'offday' || full['item_type'] === 'misspunch';
             var canAct = isAttendanceType ? !!window.canActOnAttendanceApprovals : !window.isAccountsRole;
