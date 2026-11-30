@@ -44,16 +44,17 @@ class AttendanceDayStatus
 {
     /**
      * Minutes of real work on a Sunday, an OFF Saturday or a full holiday
-     * that earn the full SP/HP credit (and the 1.0-day ALP comp-off the
-     * Attendance model grants for it): a full working day, 7h - changed
+     * that earn the full SP/HP status (and the 1.0-day ALP comp-off bonus
+     * the Attendance model grants for it): a full working day, 7h - changed
      * 2026-11-30 from the ordinary-day bar of 7h50m, specifically for off-day
      * working. Below this but at or above OFFDAY_HALF_CREDIT_MINUTES earns
-     * the half-day SP/HP credit instead (0.5 day comp-off) - working an
+     * the half-day SP/HP status instead (0.5 day comp-off) - working an
      * off-day used to earn nothing at all unless it cleared the full bar; a
      * partial shift there is now recognised the same way a partial shift on
-     * an ordinary weekday is. Either credit also requires an attachment on
-     * the attendance row (see sp_pending/hp_pending below and
-     * Attendance::booted()) - hours alone no longer grant it.
+     * an ordinary weekday is. The SP/HP status itself is on hours alone -
+     * the day was already paid as a non-working day either way, so approval
+     * never delays or blocks it. Only the BONUS comp-off credit waits on an
+     * attachment (see offDayProofPending below and Attendance::booted()).
      */
     public const OFFDAY_CREDIT_MINUTES = 420;
 
@@ -318,35 +319,27 @@ class AttendanceDayStatus
             'isShort' => (bool) $isShort,
             'isHalfDay' => (bool) $isHalfDay,
             'leaveRequest' => $leaveReq,
+            'offDayProofPending' => false,
         ];
 
-        // An off-day punch that clears the half-day bar or better earns a
-        // comp-off, but only once the proof is BOTH attached AND approved
-        // (the attendances table's existing approved_at/approved_by_id
-        // columns - declared since the base migration, otherwise unused by
-        // attendance's own workflow). The employee (or admin/HR/accounts)
-        // can attach it, but it stays sp_pending/hp_pending - not counted
-        // present, not counted absent - until admin/HR/accounts approves
-        // it. A privileged user's own edit auto-approves what they attach
-        // (see AttendanceController::updateAjax), so this only ever waits
-        // on a second person when the EMPLOYEE submitted it themselves.
-        $hasOffDayAttachment = $attendance && !empty($attendance->attachment) && !empty($attendance->approved_at);
-
+        // A Sunday/Holiday/OFF-Saturday is already a paid non-working day
+        // regardless of whether anyone worked it, so attendance/payroll
+        // counts it the same way (sp/sp_half/weekly_off, hp/hp_half/holiday)
+        // on hours alone - approval never blocks or delays that. What
+        // approval actually gates is the SEPARATE bonus: the comp-off day
+        // Attendance::booted() credits into the ALP pool for having come in
+        // on an already-paid off day. offDayProofPending flags that bonus
+        // as awaiting proof/approval (attachment + approved_at, the same
+        // pair LeaveRequest/ExpenseRequest/OutdoorDuty already use) without
+        // touching the day's own status, so a dashboard or notification can
+        // surface "comp-off awaiting approval" separately from "present".
         if ($attendance) {
             if ($isSunday || $isOffSaturday) {
-                if (!$hasOffDayAttachment && $workMins >= self::OFFDAY_HALF_CREDIT_MINUTES) {
-                    $result['code'] = 'sp_pending';
-                } else {
-                    $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'sp'
-                        : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'sp_half' : 'weekly_off');
-                }
+                $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'sp'
+                    : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'sp_half' : 'weekly_off');
             } elseif ($isFullHoliday) {
-                if (!$hasOffDayAttachment && $workMins >= self::OFFDAY_HALF_CREDIT_MINUTES) {
-                    $result['code'] = 'hp_pending';
-                } else {
-                    $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'hp'
-                        : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'hp_half' : 'holiday');
-                }
+                $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'hp'
+                    : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'hp_half' : 'holiday');
             } elseif (empty($attendance->admin_reason)) {
                 if ($bothHalvesCode && $workMins < $reqMins) {
                     $result['code'] = $bothHalvesCode;
@@ -425,6 +418,10 @@ class AttendanceDayStatus
             // PAST days - a day still running is not a missed punch, it is unfinished.
             if ($attendance->check_in_time && !$attendance->check_out_time && !$isDummyPunch && $date->isToday() && $result['code'] === 'absent') {
                 $result['code'] = 'present';
+            }
+
+            if (in_array($result['code'], ['sp', 'sp_half', 'hp', 'hp_half'], true)) {
+                $result['offDayProofPending'] = empty($attendance->attachment) || empty($attendance->approved_at);
             }
 
             return $result;

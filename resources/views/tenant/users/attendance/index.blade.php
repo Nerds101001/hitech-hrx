@@ -189,17 +189,21 @@
                                     elseif ($ds === 'work_from_home' || $ds === 'wfh') { $bgClass = 'primary'; $label = 'WFH'; }
                                     elseif ($ds === 'holiday') { $bgClass = 'info'; $label = $attendance->holiday_name ?? 'Holiday'; }
                                     elseif ($ds === 'weekly_off') { $bgClass = 'secondary'; $label = 'Weekly Off'; }
-                                    elseif ($ds === 'sp_pending' || $ds === 'hp_pending') { $bgClass = 'offday-pending'; $label = 'Pending Approval'; }
                                     elseif ($ds === 'scheduled') { $bgClass = 'secondary'; $label = 'Scheduled'; }
                                     elseif ($ds === 'today') { $bgClass = 'primary'; $label = 'Today (No Log)'; }
                                     elseif ($ds === 'missing') { $bgClass = 'secondary'; $label = 'Missing'; }
-                                    
+
                                     $adminBadge = $attendance->admin_reason ? '<i class="bx bxs-edit-alt ms-1 text-white opacity-75" title="Manual Adjustment"></i>' : '';
                                 @endphp
                                 <span class="badge badge-hitech bg-label-{{ $bgClass }}">
                                     <i class="bx bxs-circle me-1" style="font-size:0.5rem;"></i>
                                     {{ $label }} {!! $adminBadge !!}
                                 </span>
+                                @if(!empty($attendance->offDayProofPending))
+                                    <span class="badge badge-hitech bg-label-offday-pending ms-1" title="Worked this off-day - attach proof on the calendar view to claim the bonus comp-off day">
+                                        <i class="bx bx-paperclip me-1" style="font-size:0.5rem;"></i> Comp-off awaiting proof
+                                    </span>
+                                @endif
                             </td>
                         </tr>
                         @empty
@@ -245,7 +249,7 @@
                 </div>
                 <div class="modal-body">
                     <p class="text-muted small mb-3" id="offDayProofDayLabel"></p>
-                    <p class="text-muted small">Upload the leave/manager approval for working this day (JPG, PNG or PDF, max 5MB). HR/Admin/Accounts will review it before it counts towards your attendance.</p>
+                    <p class="text-muted small">This day's attendance is already counted - this is only for the bonus comp-off day you earned by working it. Upload the leave/manager approval (JPG, PNG or PDF, max 5MB) and HR/Admin/Accounts will review it before the comp-off day is credited.</p>
                     <input type="file" class="form-control" id="offDayProofFile" accept=".jpg,.jpeg,.png,.pdf" required>
                     <div class="invalid-feedback" id="offDayProofError"></div>
                 </div>
@@ -348,8 +352,9 @@
                     dayContent = `<div class="text-center py-2 animate__animated animate__pulse animate__infinite"><span class="badge bg-label-teal">Clock In Now</span></div>`;
                 }
 
-                const isOffDayPending = (day.status === 'SP (Pending Approval)' || day.status === 'HP (Pending Approval)');
-                if (isOffDayPending && day.id) {
+                // The day's own SP/HP status is already normal/resolved either way -
+                // this flag is only about the SEPARATE bonus comp-off credit.
+                if (day.offDayProofPending && day.id) {
                     dayCell.classList.add('offday-pending-clickable');
                     dayCell.style.cursor = 'pointer';
                     dayCell.dataset.attendanceId = day.id;

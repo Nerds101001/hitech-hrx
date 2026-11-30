@@ -57,7 +57,6 @@
     <span class="legend-chip" data-status="Present" title="Worked a full day (7:45 hours or more). Click to show only these."><span class="l-swatch bg-teal"></span> Present</span>
     <span class="legend-chip" data-status="Short Leave" title="Approved short leave &mdash; employee was present, left early. Counted as Present"><span class="l-swatch bg-short-leave"></span> Short Leave</span>
     <span class="legend-chip" data-status="SP" title="Worked on a Sunday (Sunday Present)"><span class="l-swatch bg-success"></span> Sunday Working (SP)</span>
-    <span class="legend-chip" data-status="Pending Approval" title="Worked a Sunday/Holiday/OFF day long enough to earn credit, but HR/Admin hasn't attached approval proof yet &mdash; not counted present or absent until they do"><span class="l-swatch bg-offday-pending"></span> Pending Approval</span>
     <span class="legend-chip" data-status="Late" title="Arrived late as per shift rules"><span class="l-swatch bg-warning"></span> Late</span>
     <span class="legend-chip" data-status="Half Day" title="Worked less than 7:45 hours"><span class="l-swatch bg-orange"></span> Half Day</span>
     <span class="legend-chip" data-status="Miss Punch" title="Punched in but never punched out &mdash; counted Absent until HR/Admin corrects the record with remarks"><span class="l-swatch bg-miss-punch"></span> Miss Punch</span>

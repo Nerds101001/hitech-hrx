@@ -1038,6 +1038,7 @@ class UserDashboardController extends Controller
             }
 
             $dayData['dynamic_status'] = $r['code'];
+            $dayData['offDayProofPending'] = $r['offDayProofPending'] ?? false;
 
             switch ($r['code']) {
                 case 'miss-punch':
@@ -1064,15 +1065,6 @@ class UserDashboardController extends Controller
                 case 'hp_half':
                     $dayData['status'] = 'Holiday Worked (HP - Half Day)';
                     $presentDays += 0.5;
-                    break;
-                case 'sp_pending':
-                    $dayData['status'] = 'Weekly Off Worked - Pending Approval';
-                    $dayData['holiday_name'] = 'Attachment required before this counts as present';
-                    // Not counted present or absent - punch is visible but held until approved.
-                    break;
-                case 'hp_pending':
-                    $dayData['status'] = 'Holiday Worked - Pending Approval';
-                    $dayData['holiday_name'] = 'Attachment required before this counts as present';
                     break;
                 case 'weekly_off':
                     $dayData['status'] = 'Weekly Off';
@@ -1256,6 +1248,7 @@ class UserDashboardController extends Controller
                     $dayData['duration'] = sprintf('%d:%02dh', $diff->h, $diff->i);
                 }
             }
+            $dayData['offDayProofPending'] = $r['offDayProofPending'] ?? false;
 
             switch ($r['code']) {
                 case 'present':
@@ -1292,16 +1285,6 @@ class UserDashboardController extends Controller
                     $dayData['status'] = 'HP (Half)';
                     $dayData['icon'] = 'bx-check-circle';
                     $dayData['class'] = 'bg-success bg-opacity-50 text-white border-0';
-                    break;
-                case 'sp_pending':
-                    $dayData['status'] = 'SP (Pending Approval)';
-                    $dayData['icon'] = 'bx-time-five';
-                    $dayData['class'] = 'bg-offday-pending text-white border-0';
-                    break;
-                case 'hp_pending':
-                    $dayData['status'] = 'HP (Pending Approval)';
-                    $dayData['icon'] = 'bx-time-five';
-                    $dayData['class'] = 'bg-offday-pending text-white border-0';
                     break;
                 case 'weekly_off':
                     $dayData['status'] = 'Weekly Off';
@@ -1404,12 +1387,15 @@ class UserDashboardController extends Controller
 
     /**
      * Employee self-service: attach proof for a Sunday/Holiday/OFF-Saturday
-     * day they worked, so it can be reviewed. This only ever SUBMITS - it
-     * never approves. Attendance::booted() still withholds the comp-off
-     * credit until admin/HR/accounts approves it (approved_at), same as the
+     * day they worked, so the BONUS comp-off credit can be reviewed - the
+     * day's own attendance/pay status already resolved normally the moment
+     * they worked it (see AttendanceDayStatus::resolve()); this only affects
+     * whether the extra ALP day gets credited. This only ever SUBMITS - it
+     * never approves. Attendance::booted() still withholds that credit
+     * until admin/HR/accounts approves it (approved_at), same as the
      * admin-side edit screen requires for any other day. Restricted to the
-     * employee's own row, and only while that row is actually sp_pending/
-     * hp_pending - an employee cannot attach proof to an arbitrary day or
+     * employee's own row, and only while offDayProofPending is actually
+     * true for it - an employee cannot attach proof to an arbitrary day or
      * overwrite one admin/HR/accounts has already approved.
      */
     public function submitOffDayProof(Request $request, $id)
@@ -1425,7 +1411,7 @@ class UserDashboardController extends Controller
         $date = $attendance->check_in_time->copy();
         $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle(auth()->user(), $date->toDateString());
         $r = \App\Services\AttendanceDayStatus::resolve(auth()->user(), $date, $attendance, null, $holiday);
-        if (!in_array($r['code'], ['sp_pending', 'hp_pending'], true)) {
+        if (empty($r['offDayProofPending'])) {
             return response()->json(['success' => false, 'message' => 'This day is not awaiting off-day approval.'], 422);
         }
 

@@ -368,15 +368,17 @@ class DashboardController extends Controller
           }
 
           // Off-Day Approval: a Sunday/Holiday/OFF-Saturday punch that worked
-          // long enough to earn SP/HP comp-off credit, but nobody has
-          // attached the approval proof yet (sp_pending/hp_pending in
-          // AttendanceDayStatus::resolve()) - held back from payroll/KPI
-          // until admin/HR/accounts attaches it via the attendance edit
-          // screen. SQL only narrows to Sunday/Saturday rows or a date that
-          // has ANY full holiday in range (cheap, loose net) - resolve()
-          // below does the real per-user/site-scoped holiday + hours check,
-          // so a loose net here can't produce a wrong answer, only extra
-          // rows that get discarded.
+          // long enough to earn the BONUS comp-off credit, but nobody has
+          // approved it yet (offDayProofPending in AttendanceDayStatus::
+          // resolve()) - held back from the ALP balance by Attendance::
+          // booted() until admin/HR/accounts approves it via the attendance
+          // edit screen. The day's own attendance/pay status already
+          // resolved normally regardless - this card is only about the
+          // separate bonus day. SQL only narrows to Sunday/Saturday rows (or
+          // a date with ANY full holiday in range) missing attachment OR
+          // approval (cheap, loose net) - resolve() below does the real
+          // per-user/site-scoped holiday + hours check, so a loose net here
+          // can't produce a wrong answer, only extra rows that get discarded.
           $recentFullHolidayDates = Holiday::where('holiday_type', 'full')
               ->where('date', '>=', now()->subDays(60))
               ->pluck('date')
@@ -384,7 +386,9 @@ class DashboardController extends Controller
               ->unique()
               ->all();
 
-          $offDayCandidates = Attendance::whereNull('attachment')
+          $offDayCandidates = Attendance::where(function ($q) {
+                  $q->whereNull('attachment')->orWhereNull('approved_at');
+              })
               ->whereNotNull('check_in_time')
               ->whereNotNull('check_out_time')
               ->where('check_in_time', '>=', now()->subDays(60))
@@ -403,7 +407,7 @@ class DashboardController extends Controller
               $date = $att->check_in_time->copy();
               $holiday = \App\Services\AttendanceDayStatus::holidayForUserOnDateSingle($att->user, $date->toDateString());
               $r = \App\Services\AttendanceDayStatus::resolve($att->user, $date, $att, null, $holiday);
-              if (!in_array($r['code'], ['sp_pending', 'hp_pending'], true)) continue;
+              if (empty($r['offDayProofPending'])) continue;
 
               $list->push([
                   'type'       => 'Off-Day Approval',
@@ -414,7 +418,7 @@ class DashboardController extends Controller
                   'date'       => $date->format('M d'),
                   'raw_date'   => $date,
                   'time_ago'   => $date->diffForHumans(),
-                  'details'    => ($r['code'] === 'sp_pending' ? 'Sunday/OFF-day' : 'Holiday') . ' worked - attachment needed',
+                  'details'    => ($r['isSunday'] || $r['isOffSaturday'] ? 'Sunday/OFF-day' : 'Holiday') . ' worked - ' . (empty($att->attachment) ? 'awaiting employee proof' : 'awaiting approval'),
                   'id'         => $att->id,
               ]);
           }
