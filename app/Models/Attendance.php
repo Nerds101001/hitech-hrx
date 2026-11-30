@@ -191,12 +191,13 @@ class Attendance extends Model implements AuditableContract
 
           $checkOut = $attendance->check_out_time;
 
-          // Full day (OFFDAY_CREDIT_MINUTES, 7h50m) earns 1.0; at least half
+          // Full day (OFFDAY_CREDIT_MINUTES, 7h) earns 1.0; at least half
           // (OFFDAY_HALF_CREDIT_MINUTES, 4h) but short of a full day earns
           // 0.5; below that, nothing. Working an off-day used to earn
           // nothing at all unless it cleared the full bar - a partial shift
           // there is now credited the same way a partial shift on an
-          // ordinary weekday earns a half day.
+          // ordinary weekday earns a half day. Either tier also needs the
+          // approval attachment below before it actually posts to the balance.
           $newAmount = 0.0;
           $newLabel = null;
           if ($checkOut) {
@@ -221,6 +222,19 @@ class Attendance extends Model implements AuditableContract
           // the day again (7 days across 6 people by 30 Sep 2026). The
           // balance's own trail says what amount, if any, actually stands.
           $priorAmount = self::offDayCreditStanding($user->id, $compOffType->id, $checkIn);
+
+          // Added 2026-11-30: off-day working now also needs the approval
+          // attachment (the same column the "mark as Present" edit already
+          // requires) before it can EARN credit - hours alone are no longer
+          // enough. This only ever holds a credit back, never claws one
+          // back: if an unrelated resave (e.g. CCare's register rewrite)
+          // lands on this row with no attachment, whatever already stands
+          // is left alone rather than reversed for a reason that has
+          // nothing to do with the attachment.
+          if (empty($attendance->attachment) && $newAmount > $priorAmount) {
+              $newAmount = $priorAmount;
+              $newLabel = $priorAmount >= 1.0 ? 'Full' : ($priorAmount >= 0.5 ? 'Half' : null);
+          }
 
           $setStamp = function (?string $label) use ($attendance, $dayName) {
               $attendance->withoutEvents(function () use ($attendance, $dayName, $label) {

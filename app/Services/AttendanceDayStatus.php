@@ -45,14 +45,17 @@ class AttendanceDayStatus
     /**
      * Minutes of real work on a Sunday, an OFF Saturday or a full holiday
      * that earn the full SP/HP credit (and the 1.0-day ALP comp-off the
-     * Attendance model grants for it): a full working day, 7h50m - the same
-     * bar as any other full day, not the old relaxed 3h55m. Below this but
-     * at or above OFFDAY_HALF_CREDIT_MINUTES earns the half-day SP/HP credit
-     * instead (0.5 day comp-off) - working an off-day used to earn nothing at
-     * all unless it cleared the full bar; a partial shift there is now
-     * recognised the same way a partial shift on an ordinary weekday is.
+     * Attendance model grants for it): a full working day, 7h - changed
+     * 2026-11-30 from the ordinary-day bar of 7h50m, specifically for off-day
+     * working. Below this but at or above OFFDAY_HALF_CREDIT_MINUTES earns
+     * the half-day SP/HP credit instead (0.5 day comp-off) - working an
+     * off-day used to earn nothing at all unless it cleared the full bar; a
+     * partial shift there is now recognised the same way a partial shift on
+     * an ordinary weekday is. Either credit also requires an attachment on
+     * the attendance row (see sp_pending/hp_pending below and
+     * Attendance::booted()) - hours alone no longer grant it.
      */
-    public const OFFDAY_CREDIT_MINUTES = 470;
+    public const OFFDAY_CREDIT_MINUTES = 420;
 
     /**
      * Minutes of real work on a Sunday, an OFF Saturday or a full holiday
@@ -317,13 +320,29 @@ class AttendanceDayStatus
             'leaveRequest' => $leaveReq,
         ];
 
+        // An off-day punch that clears the half-day bar or better earns a
+        // comp-off, but only once HR/admin has attached the approval proof
+        // (same attachment column the "mark as Present" edit already
+        // requires) - until then the punch is visible but held as
+        // sp_pending/hp_pending: not counted present, not counted absent,
+        // and Attendance::booted() withholds the balance credit to match.
+        $hasOffDayAttachment = $attendance && !empty($attendance->attachment);
+
         if ($attendance) {
             if ($isSunday || $isOffSaturday) {
-                $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'sp'
-                    : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'sp_half' : 'weekly_off');
+                if (!$hasOffDayAttachment && $workMins >= self::OFFDAY_HALF_CREDIT_MINUTES) {
+                    $result['code'] = 'sp_pending';
+                } else {
+                    $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'sp'
+                        : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'sp_half' : 'weekly_off');
+                }
             } elseif ($isFullHoliday) {
-                $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'hp'
-                    : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'hp_half' : 'holiday');
+                if (!$hasOffDayAttachment && $workMins >= self::OFFDAY_HALF_CREDIT_MINUTES) {
+                    $result['code'] = 'hp_pending';
+                } else {
+                    $result['code'] = $workMins >= self::OFFDAY_CREDIT_MINUTES ? 'hp'
+                        : ($workMins >= self::OFFDAY_HALF_CREDIT_MINUTES ? 'hp_half' : 'holiday');
+                }
             } elseif (empty($attendance->admin_reason)) {
                 if ($bothHalvesCode && $workMins < $reqMins) {
                     $result['code'] = $bothHalvesCode;

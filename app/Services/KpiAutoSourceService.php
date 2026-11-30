@@ -257,7 +257,7 @@ class KpiAutoSourceService
 
             // Off days only enter the count when they were actually worked,
             // where they can add credit but must not add to the denominator.
-            if (in_array($code, ['weekly_off', 'holiday', 'scheduled', 'today', 'missing'], true)) {
+            if (in_array($code, ['weekly_off', 'holiday', 'scheduled', 'today', 'missing', 'sp_pending', 'hp_pending'], true)) {
                 continue;
             }
             if (in_array($code, ['sp', 'hp'], true)) {

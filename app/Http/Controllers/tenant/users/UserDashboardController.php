@@ -1065,6 +1065,15 @@ class UserDashboardController extends Controller
                     $dayData['status'] = 'Holiday Worked (HP - Half Day)';
                     $presentDays += 0.5;
                     break;
+                case 'sp_pending':
+                    $dayData['status'] = 'Weekly Off Worked - Pending Approval';
+                    $dayData['holiday_name'] = 'Attachment required before this counts as present';
+                    // Not counted present or absent - punch is visible but held until approved.
+                    break;
+                case 'hp_pending':
+                    $dayData['status'] = 'Holiday Worked - Pending Approval';
+                    $dayData['holiday_name'] = 'Attachment required before this counts as present';
+                    break;
                 case 'weekly_off':
                     $dayData['status'] = 'Weekly Off';
                     break;
@@ -1282,6 +1291,16 @@ class UserDashboardController extends Controller
                     $dayData['status'] = 'HP (Half)';
                     $dayData['icon'] = 'bx-check-circle';
                     $dayData['class'] = 'bg-success bg-opacity-50 text-white border-0';
+                    break;
+                case 'sp_pending':
+                    $dayData['status'] = 'SP (Pending Approval)';
+                    $dayData['icon'] = 'bx-time-five';
+                    $dayData['class'] = 'bg-offday-pending text-white border-0';
+                    break;
+                case 'hp_pending':
+                    $dayData['status'] = 'HP (Pending Approval)';
+                    $dayData['icon'] = 'bx-time-five';
+                    $dayData['class'] = 'bg-offday-pending text-white border-0';
                     break;
                 case 'weekly_off':
                     $dayData['status'] = 'Weekly Off';

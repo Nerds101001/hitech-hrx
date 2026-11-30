@@ -438,6 +438,12 @@ class PayrollService
                     // happened yet) - already excluded from
                     // expectedWorkingDays below, so no consequence here.
                     break;
+                case 'sp_pending':
+                case 'hp_pending':
+                    // Worked enough to earn SP/HP but the approval
+                    // attachment isn't on the record yet - same as an
+                    // un-worked off day for pay purposes until it is.
+                    break;
                 default:
                     // A manually-set raw status this resolver doesn't
                     // recognise - leave both counters untouched, same as

@@ -378,7 +378,8 @@ function renderRegistry() {
                     if(day.status === 'Miss Punch') inner = '<small class="fw-bold text-white" style="font-size:0.5rem;" title="Punch-out missing - HR/Admin must correct with remarks">MP</small>';
                     if(day.status === 'Holiday') inner = '<small class="fw-bold text-info" style="font-size:0.55rem;">HOL</small>';
                     if(day.status === 'OFF') inner = '<small class="fw-bold text-muted" style="font-size:0.55rem;">OFF</small>';
-                    if(day.status && day.status.startsWith('SP')) inner = '<small class="fw-bold text-white" style="font-size:0.55rem;">SP</small>';
+                    if(day.status === 'SP (Pending)' || day.status === 'HP (Pending)') inner = '<small class="fw-bold text-white" style="font-size:0.5rem;" title="Worked enough to earn credit - held until approval attachment is added">PEND</small>';
+                    else if(day.status && day.status.startsWith('SP')) inner = '<small class="fw-bold text-white" style="font-size:0.55rem;">SP</small>';
                     if(day.status === 'Leave' || day.status === 'Paid Leave' || day.status === 'Unpaid Leave') inner = `<small class="fw-bold text-white" style="font-size:0.45rem;">${escHtml(day.hours)}</small>`;
                     if(day.status === 'WFH') inner = '<small class="fw-bold text-white" style="font-size:0.45rem;">WFH</small>';
                     if(day.status === 'Scheduled') inner = '<i class="bx bx-calendar-event opacity-25"></i>';
@@ -729,6 +730,7 @@ function statusMatches(dayStatus, want) {
   if (!dayStatus || !want) return false;
   if (want === 'Present') return dayStatus === 'Present' || dayStatus === 'Present*';
   if (want === 'SP')      return dayStatus === 'SP' || dayStatus === 'HP';
+  if (want === 'Pending Approval') return dayStatus === 'SP (Pending)' || dayStatus === 'HP (Pending)';
   return dayStatus === want;
 }
 
